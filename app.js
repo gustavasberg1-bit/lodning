@@ -9,6 +9,7 @@ const RACE = {
 };
 const PB_KEYS = [
   ["1K", 1000, "1 km"], ["5K", 5000, "5 km"], ["10K", 10000, "10 km"], ["Half-Marathon", 21097.5, "Halvmaraton"],
+  ["Marathon", 42195, "Maraton"], ["100K", 100000, "100 km"],
 ];
 const PRED_KEYS = ["5K", "10K", "Half-Marathon"];   // insatser som räknas om till halvmaraton
 const PRED_WINDOW_DAYS = 56;                          // prognos = bästa insats senaste 8 veckorna
@@ -227,7 +228,11 @@ function prepare(data) {
     // Bästa insatser i passet: tempokurvor från intervals.icu + hela passet om distansen stämmer
     const eff = { ...(r.best || {}) };
     for (const [k, m] of PB_KEYS) {
-      if (r.distance_m >= m && r.distance_m <= m * 1.04 && (!eff[k] || r.moving_s < eff[k])) eff[k] = r.moving_s;
+      // Hela passet räknas om distansen stämmer. Långa lopp: GPS mäter ofta lite långt, och tiden inkluderar stopp.
+      const long = m >= 42195;
+      const [lo, hi] = m >= 100000 ? [0.98, 1.07] : long ? [0.99, 1.04] : [1, 1.04];
+      const t = long ? r.elapsed_s : r.moving_s;
+      if (r.distance_m >= m * lo && r.distance_m <= m * hi && (!eff[k] || t < eff[k])) eff[k] = t;
     }
     r.eff = eff;
     let hm = null, src = null;
@@ -360,11 +365,14 @@ const TEMPLATES = {
 };
 TEMPLATES["Efter loppet"] = TEMPLATES["Grundfas"].map((d) => (d.t === "hard" ? { t: "easy", title: "Lugnt", desc: (z) => `Lugnt i ${z.E}.`, share: d.share } : d));
 
+function weekTarget(runs, now, phase) {
+  const vol4 = avg(weeklyKm(runs, 5, now).slice(0, 4).map((w) => w.km));   // fyra hela veckor före denna
+  return { vol4, target: Math.round(Math.min(Math.max(vol4 * 1.1, 30), phase.vol[1])) };
+}
+
 function renderPlan(ctx) {
   const { now, runs, phase, zones, recovery } = ctx;
-  const weeks = weeklyKm(runs, 5, now).slice(0, 4);
-  const vol4 = avg(weeks.map((w) => w.km));
-  const target = Math.round(Math.min(Math.max(vol4 * 1.1, 30), phase.vol[1]));
+  const { vol4, target } = ctx.week;
   const long = Math.round(Math.min(Math.max(target * 0.3, 12), phase.long[1]));
   const tpl = TEMPLATES[phase.name];
   const shareSum = sum(tpl.filter((d) => d.share), (d) => d.share);
@@ -517,6 +525,32 @@ function renderLoad(ctx) {
   });
 }
 
+function renderGauge(ctx) {
+  const { now, runs } = ctx;
+  const { target } = ctx.week;
+  const start = startOfWeek(now);
+  const done = sum(runs.filter((r) => r.d >= start), (r) => r.distance_m) / 1000;
+  const frac = done / target, shown = Math.min(1, frac);
+  const dayIdx = (now.getDay() + 6) % 7, expected = (dayIdx + 1) / 7;   // jämn fördelning måndag–söndag
+  const cx = 110, cy = 104, R = 86;
+  const pt = (f) => [cx - R * Math.cos(Math.PI * f), cy - R * Math.sin(Math.PI * f)];
+  const arc = (f) => { const [x, y] = pt(f); return `M${cx - R},${cy} A${R},${R} 0 0 1 ${x.toFixed(1)},${y.toFixed(1)}`; };
+  const [mx1, my1] = [cx - (R - 12) * Math.cos(Math.PI * expected), cy - (R - 12) * Math.sin(Math.PI * expected)];
+  const [mx2, my2] = [cx - (R + 12) * Math.cos(Math.PI * expected), cy - (R + 12) * Math.sin(Math.PI * expected)];
+  const color = frac >= 1 ? "var(--good)" : "var(--accent)";
+  const left = Math.max(0, target - done), daysLeft = 6 - dayIdx;
+  $("gauge").innerHTML = `<svg viewBox="0 0 220 122" role="img" aria-label="${Math.round(frac * 100)} procent av veckomålet">
+      <path d="${arc(1)}" class="gauge-track"/>
+      ${shown > 0 ? `<path d="${arc(shown)}" class="gauge-fill" style="stroke:${color}"/>` : ""}
+      <line x1="${mx1}" y1="${my1}" x2="${mx2}" y2="${my2}" class="gauge-mark"/>
+    </svg>
+    <div class="gauge-center"><span class="gauge-value">${Math.round(frac * 100)} %</span>
+      <span class="gauge-label">${nf1.format(done)} av ${target} km</span></div>`;
+  $("gauge-text").innerHTML = frac >= 1 ? `<strong>Veckomålet är nått.</strong> Resten av veckan kan vara lugn.`
+    : `<strong>${nf1.format(left)} km kvar</strong> ${daysLeft ? `på ${daysLeft + 1} dagar inkl. idag` : "idag"}. ` +
+      (frac >= expected ? "Du ligger före schemat." : `Strecket visar var du borde vara idag (${Math.round(expected * 100)} %).`);
+}
+
 function renderVolume(ctx) {
   const weeks = weeklyKm(ctx.runs, 20, ctx.now);
   barChart($("vol-chart"), {
@@ -546,7 +580,7 @@ function renderPBs(ctx) {
   $("pbs").innerHTML = PB_KEYS.map(([k, meters, label]) => {
     let best = null;
     for (const r of ctx.runs) if (r.eff[k] && (!best || r.eff[k] < best.t)) best = { t: r.eff[k], r };
-    if (!best) return "";
+    if (!best) return `<div class="pb"><span class="k">${label}</span><div class="pb-time muted">–</div><div class="pb-meta">Inget lopp än</div></div>`;
     return `<div class="pb"><span class="k">${label}</span><div class="pb-time">${fmtDur(best.t)}</div>
       <div class="pb-meta">${fmtPace(best.t / (meters / 1000))} /km · ${fmtDate(best.r.d, { month: "short", year: "numeric" })}</div></div>`;
   }).join("");
@@ -596,9 +630,10 @@ async function main() {
     runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones, recovery,
     course: courseCost(runs), goalPace: Math.floor(RACE.goal / (RACE.dist / 1000)),
   };
+  ctx.week = weekTarget(runs, now, ctx.phase);
 
   $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
-  const sections = [renderHero, renderPlan, renderRecs, renderPrediction, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
+  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
   const render = () => { for (const fn of sections) { try { fn(ctx); } catch (err) { console.error(fn.name, err); } } };
   render();
   let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 200); });

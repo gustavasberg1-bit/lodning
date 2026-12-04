@@ -6,7 +6,7 @@
   <title>Gustav · Löpning</title>
   <meta name="description" content="Löpning, form och vägen mot sub 80 på Göteborgsvarvet.">
   <meta name="theme-color" content="#060a10">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <header class="topbar wrap">
@@ -58,7 +58,9 @@
 
     <div class="grid-2">
       <section class="card">
-        <div class="head"><h2>Veckovolym</h2><p class="sub">Km per vecka · fältet är målet för fasen</p></div>
+        <div class="head"><h2>Veckovolym</h2><p class="sub">Denna vecka, måndag–söndag</p></div>
+        <div class="gauge-wrap"><div class="gauge" id="gauge"></div><p class="gauge-text" id="gauge-text"></p></div>
+        <p class="k">Senaste 20 veckorna · fältet är målet för fasen</p>
         <div class="chart" id="vol-chart"></div>
       </section>
       <section class="card">
@@ -84,6 +86,6 @@
 
   <footer class="wrap footer">Garmin → intervals.icu · uppdateras varje timme · prognoser är uppskattningar</footer>
   <div class="tooltip" id="tooltip" role="status" hidden></div>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

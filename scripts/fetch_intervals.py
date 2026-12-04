@@ -29,7 +29,7 @@ RUN_TYPES = {"Run", "TrailRun", "VirtualRun"}
 ROUTES_TO_KEEP = 6           # rutt (karta) sparas bara för de senaste passen
 PRIVACY_RADIUS_M = 300       # meter som klipps bort runt start och mål på kartorna
 WELLNESS_DAYS = 365
-PB_DISTANCES = {"1K": 1000, "5K": 5000, "10K": 10000, "Half-Marathon": 21097.5, "Marathon": 42195}
+PB_DISTANCES = {"1K": 1000, "5K": 5000, "10K": 10000, "Half-Marathon": 21097.5, "Marathon": 42195, "100K": 100000}
 
 
 # --------------------------------------------------------------------------- API

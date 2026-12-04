@@ -144,3 +144,18 @@ h2 { font-size: .8rem; font-weight: 600; letter-spacing: .14em; text-transform: 
 }
 .card > .k { display: block; margin: 0 0 4px; }
 .mini-gap { margin-top: 14px !important; }
+
+/* Veckomål-gauge */
+.gauge-wrap { display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: center; margin-bottom: 18px; }
+.gauge { position: relative; width: 220px; }
+.gauge svg { width: 100%; display: block; overflow: visible; }
+.gauge-track { fill: none; stroke: var(--line); stroke-width: 12; stroke-linecap: round; }
+.gauge-fill { fill: none; stroke-width: 12; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(57, 208, 255, .5)); }
+.gauge-mark { stroke: var(--text); stroke-width: 2; stroke-linecap: round; opacity: .8; }
+.gauge-center { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; flex-direction: column; align-items: center; }
+.gauge-value { font-family: var(--mono); font-size: 1.9rem; font-weight: 600; line-height: 1; }
+.gauge-label { font-size: .78rem; color: var(--text-2); margin-top: 4px; }
+.gauge-text { margin: 0; font-size: .88rem; color: var(--text-2); }
+.gauge-text strong { color: var(--text); font-weight: 600; }
+.pb-time.muted { color: var(--text-2); }
+@media (max-width: 1000px) { .gauge-wrap { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
