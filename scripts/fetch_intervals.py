@@ -159,7 +159,10 @@ def fetch_wellness(today):
     rows = api_get(f"/athlete/{ATHLETE}/wellness", {
         "oldest": (today - timedelta(days=WELLNESS_DAYS)).isoformat(), "newest": today.isoformat(),
     }) or []
-    fields = ["restingHR", "hrv", "sleepSecs", "sleepScore", "vo2max", "ctl", "atl", "readiness"]
+    # Diagnostik: vilka fält har värden alls (inga värden skrivs ut)
+    filled = sorted({k for r in rows for k, v in r.items() if v not in (None, 0, "", [], {})})
+    print(f"Hälsodata: {len(rows)} dagar, fält med värden: {', '.join(filled) or 'inga'}")
+    fields =["restingHR", "hrv", "sleepSecs", "sleepScore", "vo2max", "ctl", "atl", "readiness"]
     out = []
     for r in rows:
         row = {"date": r.get("id")} | {f: r.get(f) for f in fields}
