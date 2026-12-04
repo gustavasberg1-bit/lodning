@@ -1,9 +1,9 @@
-name: Uppdatera l√∂pdata och publicera sidan
+name: Uppdatera löpdata och publicera sidan
 
 on:
   schedule:
     - cron: "17 * * * *"   # varje timme (UTC)
-  workflow_dispatch:         # knapp f√∂r att k√∂ra manuellt under fliken Actions
+  workflow_dispatch:         # knapp för att köra manuellt under fliken Actions
   push:
     branches: [main]
 
@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: H√§mta pass fr√•n intervals.icu
+      - name: Hämta pass från intervals.icu
         if: github.event_name != 'push'
         env:
           INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
@@ -41,7 +41,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/activities.json
-          git diff --cached --quiet || git commit -m "Uppdatera l√∂pdata"
+          git diff --cached --quiet || git commit -m "Uppdatera löpdata"
           git push
 
       - uses: actions/configure-pages@v6
