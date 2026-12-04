@@ -3,71 +3,120 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Löpning</title>
-  <meta name="description" content="Mina löppass, distanser och personbästa – uppdateras automatiskt från klockan.">
-  <link rel="stylesheet" href="style.css">
+  <title>Gustav · Löpning</title>
+  <meta name="description" content="Löpning, form och vägen mot sub 80 på Göteborgsvarvet.">
+  <meta name="theme-color" content="#05090f">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
-  <header class="hero">
-    <div class="wrap">
-      <p class="eyebrow">Löpning</p>
-      <!-- Byt ut namnet och texten nedan mot dina egna -->
-      <h1>Gustav</h1>
-      <p class="lead">Mil efter mil, pass efter pass. Här syns min löpning, uppdaterad automatiskt från klockan.</p>
-      <p class="updated" id="updated"></p>
-    </div>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <header class="topbar wrap">
+    <div class="brand"><span class="dot"></span>GUSTAV <span class="sep">//</span> LÖPNING</div>
+    <div class="sync" id="sync">SYNKAR…</div>
   </header>
 
   <main class="wrap">
-    <p class="notice" id="sample-notice" hidden>
-      Det här är <strong>exempeldata</strong>. Följ README.md för att koppla in dina riktiga pass från intervals.icu.
-    </p>
-
-    <section class="stats" aria-label="Sammanfattning">
-      <div class="hero-stat">
-        <span class="hero-value" id="km-year">–</span>
-        <span class="hero-label" id="km-year-label">km i år</span>
+    <!-- Mål -->
+    <section class="hero panel" aria-label="Mål">
+      <div class="hero-ring">
+        <svg viewBox="0 0 200 200" id="ring" aria-hidden="true"></svg>
+        <div class="ring-center">
+          <span class="ring-value" id="days-left">–</span>
+          <span class="ring-label">dagar kvar</span>
+        </div>
       </div>
-      <div class="tiles">
-        <div class="tile"><span class="tile-value" id="km-week">–</span><span class="tile-label">km denna vecka</span></div>
-        <div class="tile"><span class="tile-value" id="km-month">–</span><span class="tile-label">km denna månad</span></div>
-        <div class="tile"><span class="tile-value" id="runs-year">–</span><span class="tile-label">pass i år</span></div>
-        <div class="tile"><span class="tile-value" id="pace-30">–</span><span class="tile-label">snittempo, 30 dagar</span></div>
+      <div class="hero-main">
+        <p class="eyebrow">Mål · <span id="race-name">Göteborgsvarvet</span></p>
+        <h1>Sub <span class="glow">1:20:00</span></h1>
+        <p class="hero-sub" id="race-date"></p>
+        <div class="hero-stats">
+          <div><span class="k">Prognos nu</span><span class="v glow" id="pred-now">–</span><span class="s" id="pred-src"></span></div>
+          <div><span class="k">Kvar till mål</span><span class="v" id="gap">–</span><span class="s" id="gap-pace"></span></div>
+          <div><span class="k">Bästa Varvet</span><span class="v" id="varvet-best">–</span><span class="s" id="varvet-best-src"></span></div>
+          <div><span class="k">Fas</span><span class="v" id="phase">–</span><span class="s" id="phase-sub"></span></div>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>Distans per vecka</h2>
-      <p class="sub">De senaste 16 veckorna, i kilometer</p>
-      <div class="chart" id="week-chart"></div>
-      <div class="tooltip" id="tooltip" role="status" hidden></div>
-      <details class="table-view">
-        <summary>Visa som tabell</summary>
-        <table id="week-table"><thead><tr><th>Vecka</th><th>Km</th><th>Pass</th></tr></thead><tbody></tbody></table>
-      </details>
+    <!-- Prognos -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Vägen till sub 80</h2>
+        <p class="sub">Beräknad halvmaratontid över tid · lägre är bättre</p>
+      </div>
+      <div class="legend" id="pred-legend"></div>
+      <div class="chart" id="pred-chart"></div>
+      <p class="note" id="pred-note"></p>
     </section>
 
-    <section id="health-section" hidden>
-      <h2>Form och återhämtning</h2>
-      <p class="sub" id="health-date"></p>
-      <div class="pbs" id="health"></div>
+    <!-- Rekommendationer -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Rekommendationer</h2>
+        <p class="sub" id="rec-sub"></p>
+      </div>
+      <div class="recs" id="recs"></div>
     </section>
 
-    <section>
-      <h2>Personbästa</h2>
+    <!-- Träning -->
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><h2>Veckovolym</h2><p class="sub">Kilometer per vecka, 26 veckor · fältet visar rekommendation för fasen</p></div>
+        <div class="chart" id="vol-chart"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Intensitet</h2><p class="sub">Kilometer per vecka och pulszon, 12 veckor</p></div>
+        <div class="legend" id="int-legend"></div>
+        <div class="chart" id="int-chart"></div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Kondition och form</h2><p class="sub">Träningsbelastning från intervals.icu, 6 månader</p></div>
+      <div class="legend" id="load-legend"></div>
+      <div class="chart" id="load-chart"></div>
+    </section>
+
+    <!-- Återhämtning -->
+    <div class="grid-3">
+      <section class="panel mini">
+        <div class="panel-head"><h2>Vilopuls</h2><p class="sub" id="rhr-sub">bpm, 90 dagar</p></div>
+        <div class="chart" id="rhr-chart"></div>
+      </section>
+      <section class="panel mini">
+        <div class="panel-head"><h2>HRV</h2><p class="sub" id="hrv-sub">ms, 90 dagar</p></div>
+        <div class="chart" id="hrv-chart"></div>
+      </section>
+      <section class="panel mini">
+        <div class="panel-head"><h2>Sömn</h2><p class="sub" id="sleep-sub">timmar, 90 dagar</p></div>
+        <div class="chart" id="sleep-chart"></div>
+      </section>
+    </div>
+
+    <!-- Personbästa -->
+    <section class="panel">
+      <div class="panel-head"><h2>Personbästa</h2><p class="sub">Alla år · snabbaste tid på distansen, även inuti längre pass</p></div>
       <div class="pbs" id="pbs"></div>
     </section>
 
-    <section>
-      <h2>Senaste passen</h2>
-      <div class="runs" id="runs"></div>
-    </section>
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><h2>Senaste passen</h2></div>
+        <div class="runs" id="runs"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Per år</h2><p class="sub">Kilometer per år</p></div>
+        <div class="chart" id="year-chart"></div>
+      </section>
+    </div>
   </main>
 
   <footer class="wrap footer">
-    <p>Data från Garmin via intervals.icu.</p>
+    <p>Data från Garmin via intervals.icu · uppdateras varje timme · prognoserna är uppskattningar, inte facit</p>
   </footer>
 
-  <script src="app.js"></script>
+  <div class="tooltip" id="tooltip" role="status" hidden></div>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
