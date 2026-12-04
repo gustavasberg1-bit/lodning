@@ -576,13 +576,49 @@ function renderRecovery(ctx) {
   mini("hrv-chart", "hrv", "HRV");
 }
 
+// Svenska lopptider: antal resultat per tidsintervall (alla löpare), från RunnersGear SpringStatistik
+// (aggregerade officiella resultat 2015–2026). [intervallets start i sekunder, antal]; sista talet är slutet på sista intervallet.
+const SE_DIST = {
+  "5K": { start: 900, step: 300, counts: [1285, 10517, 33860, 38711, 20470, 8004, 4381, 3467, 2237, 2015] },
+  "10K": { start: 1800, step: 300, counts: [645, 4896, 17086, 38758, 54950, 64511, 52478, 39234, 26562, 15583, 8693, 4455, 2225, 1228, 1720] },
+  "Half-Marathon": { start: 3600, step: 600, counts: [211, 2341, 12026, 32650, 59984, 80138, 71665, 58212, 40951, 25074, 14379, 7521, 3450, 1811, 937, 480, 293, 182, 234] },
+  "Marathon": { start: 7200, step: 900, counts: [20, 126, 528, 2020, 3677, 7136, 9851, 14058, 12659, 13499, 12081, 10763, 7484, 6053, 4409, 3037, 1865, 921, 170, 14] },
+};
+
+// Normalfördelningens kvantil och fördelningsfunktion (för interpolation i probit-skala)
+function normCdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3989423 * Math.exp(-z * z / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
+function normInv(p) { let lo = -8, hi = 8; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (normCdf(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; }
+
+// Andel svenska löpare som är snabbare än tiden. Interpolerar linjärt i (ln tid, probit) mellan
+// intervallgränserna och förlänger den snabbaste delen av kurvan för tider i det första intervallet.
+function swedishShareFaster(key, secs) {
+  const d = SE_DIST[key]; if (!d) return null;
+  const n = d.counts.reduce((a, b) => a + b, 0);
+  const pts = []; let c = 0;
+  d.counts.forEach((k, i) => { c += k; const f = c / n; if (f > 0 && f < 1) pts.push([Math.log(d.start + (i + 1) * d.step), normInv(f)]); });
+  const x = Math.log(secs);
+  let a = pts[0], b = pts[1];
+  for (let i = 1; i < pts.length; i++) { a = pts[i - 1]; b = pts[i]; if (x <= b[0]) break; }
+  if (x < pts[0][0]) { a = pts[0]; b = pts[1]; }
+  return normCdf(a[1] + ((x - a[0]) * (b[1] - a[1])) / (b[0] - a[0]));
+}
+
+function pctLine(key, secs) {
+  const f = swedishShareFaster(key, secs);
+  if (f == null) return `<div class="pb-pct muted">Ingen svensk statistik</div>`;
+  const top = Math.max(f * 100, 0.1);
+  const pct = 100 - top;
+  return `<div class="pb-pct" title="Andel av resultaten i svenska lopp 2015–2026 som är snabbare">Percentil <b>${nf1.format(pct)}</b> · topp ${nf1.format(top)} %</div>`;
+}
+
 function renderPBs(ctx) {
   $("pbs").innerHTML = PB_KEYS.map(([k, meters, label]) => {
     let best = null;
     for (const r of ctx.runs) if (r.eff[k] && (!best || r.eff[k] < best.t)) best = { t: r.eff[k], r };
     if (!best) return `<div class="pb"><span class="k">${label}</span><div class="pb-time muted">–</div><div class="pb-meta">Inget lopp än</div></div>`;
     return `<div class="pb"><span class="k">${label}</span><div class="pb-time">${fmtDur(best.t)}</div>
-      <div class="pb-meta">${fmtPace(best.t / (meters / 1000))} /km · ${fmtDate(best.r.d, { month: "short", year: "numeric" })}</div></div>`;
+      <div class="pb-meta">${fmtPace(best.t / (meters / 1000))} /km · ${fmtDate(best.r.d, { month: "short", year: "numeric" })}</div>${pctLine(k, best.t)}</div>`;
   }).join("");
 }
 
