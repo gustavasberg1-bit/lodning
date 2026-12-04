@@ -26,9 +26,9 @@ API = "https://intervals.icu/api/v1"
 ATHLETE = "0"                # "0" = kontot som API-nyckeln tillhör
 
 RUN_TYPES = {"Run", "TrailRun", "VirtualRun"}
-ROUTES_TO_KEEP = 12          # rutt (karta) sparas bara för de senaste passen
+ROUTES_TO_KEEP = 6           # rutt (karta) sparas bara för de senaste passen
 PRIVACY_RADIUS_M = 300       # meter som klipps bort runt start och mål på kartorna
-WELLNESS_DAYS = 90
+WELLNESS_DAYS = 365
 PB_DISTANCES = {"1K": 1000, "5K": 5000, "10K": 10000, "Half-Marathon": 21097.5, "Marathon": 42195}
 
 
@@ -118,7 +118,8 @@ def summarize(act):
 
 
 def fetch_pbs(today):
-    """Snabbaste tid på varje distans, från intervals.icu:s tempokurvor."""
+    """Snabbaste tid på varje distans, från intervals.icu:s tempokurvor.
+    Returnerar (personbästa totalt, {pass-id: {distans: sekunder}})."""
     try:
         data = api_get(f"/athlete/{ATHLETE}/activity-pace-curves", {
             "oldest": "2000-01-01", "newest": today.isoformat(), "type": "Run",
@@ -126,11 +127,18 @@ def fetch_pbs(today):
         })
     except urllib.error.HTTPError as err:
         print(f"Kunde inte hämta personbästa ({err.code}).")
-        return None
+        return None, {}
     pbs = parse_pace_curves(data)
     if not pbs:
         print("Personbästa: okänt svarsformat, hoppar över. Början av svaret:", json.dumps(data)[:400])
-    return pbs
+    per_run = {}
+    if isinstance(data, dict):
+        names = {meters: name for name, meters in PB_DISTANCES.items()}
+        for curve in data.get("curves") or []:
+            best = {names[m]: round(t) for m, t in zip(data.get("distances") or [], curve.get("secs") or []) if t and m in names}
+            if best:
+                per_run[curve.get("id")] = best
+    return pbs, per_run
 
 
 def parse_pace_curves(data):
@@ -230,7 +238,11 @@ def main():
         csv_runs = [a for a in csv_runs if a["date"][:10] < first]
     all_runs = sorted(runs + csv_runs, key=lambda a: a["date"], reverse=True)
 
-    pbs = fetch_pbs(today) or existing.get("pbs")
+    pbs, per_run = fetch_pbs(today)
+    pbs = pbs or existing.get("pbs")
+    for run in runs:   # bästa tid per distans i varje pass, för prognosgrafen
+        if run["id"] in per_run:
+            run["best"] = per_run[run["id"]]
     if pbs:
         dates = {a["id"]: a["date"] for a in all_runs}
         for pb in pbs.values():
