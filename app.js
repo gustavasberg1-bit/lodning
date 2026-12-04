@@ -13,7 +13,7 @@ const PB_KEYS = [
 const PRED_KEYS = ["5K", "10K", "Half-Marathon"];   // insatser som räknas om till halvmaraton
 const PRED_WINDOW_DAYS = 56;                          // prognos = bästa insats senaste 8 veckorna
 const DAY = 864e5;
-const COLORS = { cyan: "#39d0ff", violet: "#9887ef", goal: "#f4f7fa", muted: "#7fa3b5", z1: "#1f6585", z2: "#2fa8d6", z3: "#9beaff" };
+const COLORS = { cyan: "#39d0ff", violet: "#9887ef", goal: "#f4f7fa", muted: "#7f9aab" };
 
 // ---------------------------------------------------------------- hjälpfunktioner
 const $ = (id) => document.getElementById(id);
@@ -277,311 +277,298 @@ function rolling(points, days, field) {
   });
 }
 
+// ---------------------------------------------------------------- Varvet-banan
+// Banan har två broar (Älvsborgsbron och Götaälvbron) och mycket höjdmeter.
+// Hur mycket den kostar räknas fram från ditt eget Varvet jämfört med din platta form vid samma tid.
+function courseCost(runs) {
+  const varvet = runs.filter((r) => r.d.getMonth() === 4 && r.d.getDate() >= 10 && r.distance_m >= 20900 && r.distance_m <= 21900)
+    .sort((a, b) => a.moving_s - b.moving_s)[0];
+  const fallback = { cost: 120, varvet, ref: null };
+  if (!varvet) return fallback;
+  let ref = null;
+  for (const r of runs) {
+    if (r === varvet || Math.abs(r.d - varvet.d) > PRED_WINDOW_DAYS * DAY) continue;
+    for (const k of ["5K", "10K"]) {
+      if (!r.eff[k]) continue;
+      const t = riegel(r.eff[k], k === "5K" ? 5000 : 10000);
+      if (!ref || t < ref.t) ref = { t, r, k };
+    }
+  }
+  if (!ref) return fallback;
+  return { cost: Math.min(240, Math.max(30, varvet.moving_s - ref.t)), varvet, ref };
+}
+
 // ---------------------------------------------------------------- sektioner
 function renderHero(ctx) {
-  const { now, runs, pred, weeksLeft, phase } = ctx;
+  const { now, pred, course, weeksLeft, phase } = ctx;
   const daysLeft = Math.max(0, Math.ceil((RACE.date - now) / DAY));
   $("days-left").textContent = daysLeft;
   $("race-name").textContent = RACE.name;
-  $("race-date").textContent = `${fmtDate(RACE.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · måltempo ${fmtPace(Math.floor(RACE.goal / (RACE.dist / 1000)))} /km`;
-
-  // Ring: andel av året fram till loppet som har gått
-  const frac = Math.min(1, Math.max(0, 1 - daysLeft / 365));
-  const R = 86, C = 2 * Math.PI * R;
-  let ticks = "";
-  for (let i = 0; i < 60; i++) {
-    const a = (i / 60) * 2 * Math.PI, r1 = 96, r2 = i % 5 ? 99 : 102;
-    ticks += `<line x1="${100 + r1 * Math.sin(a)}" y1="${100 - r1 * Math.cos(a)}" x2="${100 + r2 * Math.sin(a)}" y2="${100 - r2 * Math.cos(a)}"/>`;
-  }
-  $("ring").innerHTML = `<g class="ring-ticks">${ticks}</g><g class="ring-spin"><circle cx="100" cy="100" r="74"/></g>
-    <circle class="ring-track" cx="100" cy="100" r="${R}"/>
+  $("race-date").textContent = `${fmtDate(RACE.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · måltempo ${fmtPace(ctx.goalPace)} /km`;
+  const frac = Math.min(1, Math.max(0, 1 - daysLeft / 365)), R = 88, C = 2 * Math.PI * R;
+  $("ring").innerHTML = `<circle class="ring-track" cx="100" cy="100" r="${R}"/>
     <circle class="ring-fill" cx="100" cy="100" r="${R}" stroke-dasharray="${C * frac} ${C}" transform="rotate(-90 100 100)"/>`;
-
   if (pred) {
-    $("pred-now").textContent = fmtDur(pred.hmEq);
-    $("pred-src").textContent = `från ${PB_KEYS.find((p) => p[0] === pred.hmSrc)[2]} ${fmtDur(pred.eff[pred.hmSrc])}, ${fmtDate(pred.d, { day: "numeric", month: "short" })}`;
-    const gap = pred.hmEq - RACE.goal;
-    $("gap").textContent = gap > 0 ? `−${fmtDur(gap)}` : "I mål ✓";
-    $("gap").className = "v" + (gap <= 0 ? " glow" : "");
-    $("gap-pace").textContent = gap > 0 ? `${Math.round(gap / (RACE.dist / 1000))} s/km snabbare behövs` : "prognosen är under 1:20";
-  } else {
-    $("pred-now").textContent = "–";
-    $("pred-src").textContent = "inga snabba insatser senaste 8 v";
-  }
-  const varvet = runs.filter((r) => r.d.getMonth() === 4 && r.d.getDate() >= 10 && r.distance_m >= 20900 && r.distance_m <= 21900)
-    .sort((a, b) => a.moving_s - b.moving_s)[0];
-  if (varvet) {
-    $("varvet-best").textContent = fmtDur(varvet.moving_s);
-    $("varvet-best-src").textContent = `${varvet.d.getFullYear()} · klockans tid`;
+    const t = pred.hmEq + course.cost, gap = t - RACE.goal;
+    $("pred-now").textContent = fmtDur(t);
+    $("pred-src").textContent = `platt ${fmtDur(pred.hmEq)} + broarna ${fmtDur(course.cost)}`;
+    $("gap").textContent = gap > 0 ? fmtDur(gap) : "I mål ✓";
+    $("gap-pace").textContent = gap > 0 ? `${Math.round(gap / (RACE.dist / 1000))} s/km snabbare` : "prognosen är under 1:20";
   }
   $("phase").textContent = phase.name;
   $("phase-sub").textContent = `${phase.short} · ${Math.max(0, Math.floor(weeksLeft))} veckor kvar`;
 }
 
+// ---- 7-dagarsplan
+const TEMPLATES = {
+  "Grundfas": [
+    { t: "rest", title: "Vila", desc: "Vila eller 20 min rörlighet." },
+    { t: "hard", title: "Tröskel", desc: (z) => `3×10 min i ${z.T}, 2 min joggvila.`, share: 0.22 },
+    { t: "easy", title: "Lugnt", desc: (z) => `Lugn distans i ${z.E}.`, share: 0.2 },
+    { t: "hard", title: "Backar", desc: () => "8×60 s hårt uppför, jogga ner. Tränar för broarna.", share: 0.2 },
+    { t: "easy", title: "Lugnt + stegringar", desc: (z) => `${z.E}, 6 korta stegringar på slutet.`, share: 0.16 },
+    { t: "long", title: "Långpass", desc: (z) => `Kuperad runda i ${z.E}.` },
+    { t: "easy", title: "Återhämtning", desc: () => "Mycket lugnt, gärna mjukt underlag.", share: 0.14 },
+  ],
+  "Uppbyggnad": [
+    { t: "rest", title: "Vila", desc: "Vila eller 20 min rörlighet." },
+    { t: "hard", title: "Tröskel", desc: (z) => `4×8 min i ${z.T}, 90 s joggvila.`, share: 0.22 },
+    { t: "easy", title: "Lugnt", desc: (z) => `Lugn distans i ${z.E}.`, share: 0.18 },
+    { t: "hard", title: "Måltempo i backe", desc: (z) => `5×2 km i ${z.M} på kuperad runda, gärna över en bro.`, share: 0.22 },
+    { t: "easy", title: "Lugnt", desc: (z) => `${z.E}, 6 stegringar.`, share: 0.16 },
+    { t: "long", title: "Långpass", desc: (z) => `${z.E}, sista 5 km i ${z.M}. Kuperat.` },
+    { t: "easy", title: "Återhämtning", desc: () => "Mycket lugnt.", share: 0.14 },
+  ],
+  "Toppfas": [
+    { t: "rest", title: "Vila", desc: "Vila." },
+    { t: "hard", title: "Måltempo", desc: (z) => `3×5 km i ${z.M}, 3 min joggvila.`, share: 0.26 },
+    { t: "easy", title: "Lugnt", desc: (z) => `Lugn distans i ${z.E}.`, share: 0.18 },
+    { t: "hard", title: "Backar + fart", desc: (z) => `6×90 s uppför, sedan 4×400 m i ${z.I}.`, share: 0.2 },
+    { t: "easy", title: "Lugnt", desc: (z) => `${z.E}, 6 stegringar.`, share: 0.18 },
+    { t: "long", title: "Långpass", desc: (z) => `${z.E} med 8 km i ${z.M}, ta med backar.` },
+    { t: "easy", title: "Återhämtning", desc: () => "Mycket lugnt.", share: 0.18 },
+  ],
+  "Nedtrappning": [
+    { t: "rest", title: "Vila", desc: "Vila." },
+    { t: "hard", title: "Skärpa", desc: (z) => `4×1 km i ${z.M}.`, share: 0.3 },
+    { t: "easy", title: "Lugnt", desc: (z) => `30–40 min i ${z.E}.`, share: 0.25 },
+    { t: "easy", title: "Lugnt + stegringar", desc: () => "30 min, 4 stegringar.", share: 0.2 },
+    { t: "rest", title: "Vila", desc: "Vila." },
+    { t: "easy", title: "Kort och lätt", desc: () => "20 min med 3 korta stegringar.", share: 0.25 },
+    { t: "easy", title: "Lugnt", desc: () => "Lugnt.", share: 0.0 },
+  ],
+};
+TEMPLATES["Efter loppet"] = TEMPLATES["Grundfas"].map((d) => (d.t === "hard" ? { t: "easy", title: "Lugnt", desc: (z) => `Lugnt i ${z.E}.`, share: d.share } : d));
+
+function renderPlan(ctx) {
+  const { now, runs, phase, zones, recovery } = ctx;
+  const weeks = weeklyKm(runs, 5, now).slice(0, 4);
+  const vol4 = avg(weeks.map((w) => w.km));
+  const target = Math.round(Math.min(Math.max(vol4 * 1.1, 30), phase.vol[1]));
+  const long = Math.round(Math.min(Math.max(target * 0.3, 12), phase.long[1]));
+  const tpl = TEMPLATES[phase.name];
+  const shareSum = sum(tpl.filter((d) => d.share), (d) => d.share);
+  const z = {
+    E: `${fmtPace(zones.easy[1])}–${fmtPace(zones.easy[0])} /km`,
+    T: `${fmtPace(zones.threshold[1])}–${fmtPace(zones.threshold[0])} /km`,
+    M: `${fmtPace(ctx.goalPace)} /km`,
+    I: `${fmtPace(zones.interval)} /km`,
+  };
+  let swapped = false;
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    let s = tpl[(d.getDay() + 6) % 7];
+    // Trött enligt vilopuls/HRV: byt första hårda passet de närmaste två dagarna mot lugnt
+    if (recovery.stressed && !swapped && i <= 1 && s.t === "hard") {
+      s = { t: "easy", title: "Lugnt (anpassat)", desc: () => "Vilopuls/HRV visar trötthet. Det hårda passet flyttas.", share: s.share };
+      swapped = true;
+    }
+    const km = s.t === "rest" ? 0 : s.t === "long" ? long : Math.max(5, Math.round(((target - long) * (s.share || 0)) / shareSum));
+    const done = runs.filter((r) => dayKey(r.d) === dayKey(d));
+    return { d, s, km, done, i };
+  });
+  const label = (d, i) => (i === 0 ? "Idag" : i === 1 ? "Imorgon" : d.toLocaleDateString("sv-SE", { weekday: "short", day: "numeric" }));
+  $("plan").innerHTML = days.map(({ d, s, km, done, i }) => `<article class="day${i === 0 ? " today" : ""}">
+      <span class="day-name">${label(d, i)}</span>
+      <span class="day-type ${s.t}">${{ rest: "Vila", easy: "Lugnt", hard: "Kvalitet", long: "Långpass" }[s.t]}</span>
+      <h3>${esc(s.title)}</h3>
+      <p>${typeof s.desc === "function" ? s.desc(z) : s.desc}</p>
+      ${done.length ? `<span class="done">✓ Gjort: ${nf1.format(sum(done, (r) => r.distance_m) / 1000)} km</span>` : ""}
+      <span class="km">${km ? `${km} km` : "–"}</span>
+    </article>`).join("");
+  $("plan-sub").textContent = `Veckomål ca ${target} km (högst +10 % mot snittet ${nf0.format(vol4)} km) · lugnt ${z.E} · tröskel ${z.T} · mål ${z.M}`;
+}
+
+// ---- Läget
+function renderRecs(ctx) {
+  const { runs, now, pred, course, phase, recovery } = ctx;
+  const recs = [];
+
+  // Prognos och bana
+  if (pred) {
+    const flatNeeded = RACE.goal - course.cost;
+    const need10 = flatNeeded / Math.pow(RACE.dist / 10000, 1.06), need5 = flatNeeded / Math.pow(RACE.dist / 5000, 1.06);
+    const gap = pred.hmEq + course.cost - RACE.goal;
+    recs.push({
+      status: gap <= 0 ? "good" : "warn",
+      title: `Broarna kostar dig ca ${fmtDur(course.cost)}`,
+      text: (course.ref ? `Varvet ${course.varvet.d.getFullYear()} (${fmtDur(course.varvet.moving_s)}, ${course.varvet.elev_m} höjdmeter) jämfört med din 10 km samma period. ` : "") +
+        `Sub 80 på Varvet kräver platt form för <strong>${fmtDur(flatNeeded)}</strong>, ungefär <strong>10 km på ${fmtDur(need10)}</strong> eller <strong>5 km på ${fmtDur(need5)}</strong>.`,
+    });
+  }
+
+  // Volym
+  const vol4 = avg(weeklyKm(runs, 5, now).slice(0, 4).map((w) => w.km));
+  const [vlo, vhi] = phase.vol;
+  recs.push({
+    status: vol4 >= vlo && vol4 <= vhi + 5 ? "good" : "warn",
+    title: `${nf0.format(vol4)} km/vecka senaste månaden`,
+    text: vol4 < vlo ? `Målet i ${phase.name.toLowerCase()} är <strong>${vlo}–${vhi} km</strong>. Öka högst 10 % per vecka och gör var fjärde vecka lättare.`
+      : vol4 > vhi + 5 ? `Över målet ${vlo}–${vhi} km. Håll volymen och lägg energin på kvalitet.`
+        : `Bra nivå. Håll den och prioritera kvaliteten.`,
+  });
+
+  // Backar och långpass
+  const recent21 = runs.filter((r) => now - r.d <= 21 * DAY);
+  const longest = Math.max(0, ...recent21.map((r) => r.distance_m / 1000));
+  const hilly = recent21.filter((r) => r.distance_m > 3000 && r.elev_m / (r.distance_m / 1000) >= 8).length;
+  recs.push({
+    status: longest >= phase.long[0] && hilly >= 2 ? "good" : "warn",
+    title: `Långpass ${nf1.format(longest)} km · ${hilly} kuperade pass`,
+    text: `Senaste 3 veckorna. Varvet har ${course.varvet ? `ca ${course.varvet.elev_m} höjdmeter` : "två broar"}, så lägg <strong>långpasset på kuperad mark</strong> och kör <strong>backar en gång i veckan</strong>. Mål för långpasset: <strong>${phase.long[0]}–${phase.long[1]} km</strong>.`,
+  });
+
+  // Återhämtning
+  if (recovery.rhr7 && recovery.hrv7) {
+    recs.push({
+      status: recovery.stressed ? "warn" : "good",
+      title: recovery.stressed ? "Kroppen är trött" : "Återhämtningen ser bra ut",
+      text: `Vilopuls <strong>${nf0.format(recovery.rhr7)}</strong> (normalt ${nf0.format(recovery.rhrB)}), HRV <strong>${nf0.format(recovery.hrv7)} ms</strong> (normalt ${nf0.format(recovery.hrvB)})` +
+        (recovery.sleep7 ? `, sömn <strong>${nf1.format(recovery.sleep7 / 3600)} h</strong>` : "") + ". " +
+        (recovery.stressed ? "Planen nedan har flyttat nästa hårda pass." : recovery.sleep7 && recovery.sleep7 < 7 * 3600 ? "Sikta på minst 7 timmars sömn." : "Kör enligt plan."),
+    });
+  }
+
+  const icon = { good: "✓", warn: "!", bad: "×" };
+  $("rec-sub").textContent = `${phase.name} · uppdateras med varje pass`;
+  $("recs").innerHTML = recs.map((r) => `<article class="rec ${r.status}"><span class="rec-icon" aria-label="${r.status === "good" ? "Bra" : "Justera"}">${icon[r.status]}</span>
+      <h3>${esc(r.title)}</h3><p>${r.text}</p></article>`).join("");
+}
+
+// ---- Prognos över tid
 function renderPrediction(ctx) {
-  const { runs, wellness, now } = ctx;
+  const { runs, wellness, now, course } = ctx;
   const first = new Date(now); first.setMonth(first.getMonth() - 18);
   const weekly = [];
   for (let d = startOfWeek(first); d <= now; d = new Date(+d + 7 * DAY)) {
     const end = new Date(Math.min(+d + 7 * DAY - 1, +now));
     const p = predictionAt(runs, end);
-    weekly.push({ x: end, y: p ? p.hmEq / 60 : null, r: p });
+    weekly.push({ x: end, y: p ? (p.hmEq + course.cost) / 60 : null });
   }
-  const vo2 = wellness.filter((w) => w.vo2max).map((w) => ({ x: w.d, y: timeFromVdot(w.vo2max, RACE.dist) / 60 }));
+  const vo2 = wellness.filter((w) => w.vo2max).map((w) => ({ x: w.d, y: (timeFromVdot(w.vo2max, RACE.dist) + course.cost) / 60 }));
   const series = [
-    { name: "Prognos från insatser", color: COLORS.cyan, points: weekly, endLabel: (p) => fmtDur(p.y * 60) },
-    { name: "Prognos från VO2max", color: COLORS.violet, points: vo2, endLabel: (p) => fmtDur(p.y * 60) },
+    { name: "Från dina insatser", color: COLORS.cyan, points: weekly, endLabel: (p) => fmtDur(p.y * 60) },
+    { name: "Från VO2max (potential)", color: COLORS.violet, points: vo2, endLabel: (p) => fmtDur(p.y * 60), width: 1.5 },
   ];
-  const varvet = runs.filter((r) => r.d.getMonth() === 4 && r.distance_m >= 20900 && r.distance_m <= 21900).sort((a, b) => a.moving_s - b.moving_s)[0];
   const refs = [{ y: RACE.goal / 60, label: "MÅL 1:20", color: COLORS.goal }];
-  if (varvet) refs.push({ y: varvet.moving_s / 60, label: `VARVET ${varvet.d.getFullYear()}`, color: COLORS.muted });
-  legend($("pred-legend"), [["Prognos från insatser", COLORS.cyan], ["Prognos från VO2max", COLORS.violet], ["Mål", COLORS.goal]]);
+  if (course.varvet) refs.push({ y: course.varvet.moving_s / 60, label: `VARVET ${course.varvet.d.getFullYear()}`, color: COLORS.muted });
+  legend($("pred-legend"), [["Från dina insatser", COLORS.cyan], ["Från VO2max (potential)", COLORS.violet]]);
   const vals = [...weekly, ...vo2].map((p) => p.y).filter((v) => v != null);
   const yMin = Math.floor(Math.min(RACE.goal / 60, ...vals) - 2);
-  const yMax = Math.ceil(Math.min(Math.max(...vals), (varvet ? varvet.moving_s : RACE.goal) / 60 + 12) + 1);
+  const yMax = Math.ceil(Math.min(Math.max(...vals), (course.varvet ? course.varvet.moving_s : RACE.goal) / 60 + 12) + 1);
   lineChart($("pred-chart"), {
-    series, refs, height: 300, xMin: first, xMax: now, yMin, yMax,
-    yFmt: (v) => fmtDur(v * 60).replace(/:00$/, ""),
-    tipFmt: (v) => fmtDur(v * 60),
+    series, refs, height: 280, xMin: first, xMax: now, yMin, yMax,
+    yFmt: (v) => fmtDur(v * 60).replace(/:00$/, ""), tipFmt: (v) => fmtDur(v * 60),
     yTicks: (lo, hi) => { const st = hi - lo > 16 ? 4 : 2; const out = []; for (let m = Math.ceil(lo / st) * st; m <= hi; m += st) out.push(m); return out; },
   });
-  $("pred-note").textContent = "Insatsprognosen räknar om din snabbaste 5 km, 10 km eller halvmara de senaste 8 veckorna till halvmaratontid (Riegel). " +
-    "VO2max-prognosen visar vad klockans syreupptagning teoretiskt räcker till (Daniels VDOT), alltså din potential.";
+  $("pred-note").textContent = `Snabbaste 5 km, 10 km eller halvmara senaste 8 veckorna, omräknad till halvmara plus ${fmtDur(course.cost)} för banan. ` +
+    "Bygger på insatser i träningspass, så ett riktigt lopp ger en skarpare prognos.";
 }
 
-function renderRecs(ctx) {
-  const { runs, wellness, now, pred, weeksLeft, phase } = ctx;
-  const recs = [];
-  const goalPace = Math.floor(RACE.goal / (RACE.dist / 1000));
-
-  // 1. Prognos mot mål
-  if (pred) {
-    const gap = pred.hmEq - RACE.goal;
-    const need10 = RACE.goal / Math.pow(RACE.dist / 10000, 1.06), need5 = RACE.goal / Math.pow(RACE.dist / 5000, 1.06);
-    recs.push({
-      status: gap <= 0 ? "good" : "warn", cat: "Prognos",
-      title: gap <= 0 ? "Du är i sub 80-form" : `${fmtDur(gap)} från målet`,
-      text: `Bästa insatsen senaste 8 veckorna (${PB_KEYS.find((p) => p[0] === pred.hmSrc)[2]} på <strong>${fmtDur(pred.eff[pred.hmSrc])}</strong>) motsvarar <strong>${fmtDur(pred.hmEq)}</strong>. ` +
-        `Sub 80 motsvarar ungefär <strong>10 km på ${fmtDur(need10)}</strong> eller <strong>5 km på ${fmtDur(need5)}</strong>.`,
-    });
+// ---- Belastning
+function renderLoad(ctx) {
+  const { wellness, runs, now } = ctx;
+  const w = wellness.filter((x) => x.ctl != null);
+  const last = w[w.length - 1];
+  const tiles = [];
+  if (last) {
+    const tsb = last.ctl - last.atl, ratio = last.ctl ? last.atl / last.ctl : 0;
+    const past = w.find((x) => last.d - x.d <= 28 * DAY);
+    const ramp = past ? (last.ctl - past.ctl) / 4 : 0;
+    tiles.push(["Form", `${tsb > 0 ? "+" : ""}${nf0.format(tsb)}`,
+      tsb < -30 ? ["bad", "Överbelastad"] : tsb < -10 ? ["good", "Produktiv träning"] : tsb <= 10 ? ["good", "Balanserad"] : ["warn", "Utvilad, kan öka"]]);
+    tiles.push(["Belastningskvot", nf1.format(ratio),
+      ratio > 1.5 ? ["bad", "Skaderisk, dra ner"] : ratio > 1.3 ? ["warn", "Hög, var försiktig"] : ratio >= 0.8 ? ["good", "Lagom (0,8–1,3)"] : ["warn", "Låg, utrymme att öka"]]);
+    tiles.push(["Kondition", nf0.format(last.ctl), ramp >= 2 ? ["good", `Ökar ${nf1.format(ramp)}/vecka`] : ramp >= 0 ? ["warn", `Står still (+${nf1.format(ramp)}/v)`] : ["warn", `Sjunker (${nf1.format(ramp)}/v)`]]);
   }
-
-  // 2. Potential från VO2max
-  const vo2 = [...wellness].reverse().find((w) => w.vo2max);
-  if (vo2) {
-    const t = timeFromVdot(vo2.vo2max, RACE.dist);
-    recs.push({
-      status: t <= RACE.goal ? "good" : "warn", cat: "Potential",
-      title: `VO2max ${nf0.format(vo2.vo2max)} räcker till ${fmtDur(t)}`,
-      text: t <= RACE.goal
-        ? "Motorn finns redan för sub 80. Det som saknas är uthållighet i högt tempo, och det byggs med tröskelpass och långa pass."
-        : "Syreupptagningen behöver höjas något. Intervaller kring 5 km-fart ger mest effekt.",
-    });
-  }
-
-  // 3. Veckovolym
-  const weeks = weeklyKm(runs, 5, now).slice(0, 4);   // fyra hela veckor före denna
-  const vol4 = avg(weeks.map((w) => w.km));
-  const [vlo, vhi] = phase.vol;
-  recs.push({
-    status: vol4 >= vlo && vol4 <= vhi + 5 ? "good" : "warn", cat: "Volym",
-    title: `${nf0.format(vol4)} km/vecka senaste 4 veckorna`,
-    text: vol4 < vlo
-      ? `I ${phase.name.toLowerCase()} brukar <strong>${vlo}–${vhi} km/vecka</strong> fungera för sub 80. Öka med högst 10 % per vecka: sikta på <strong>${nf0.format(Math.min(vlo, vol4 * 1.1))} km</strong> nästa vecka och var fjärde vecka lite lättare.`
-      : vol4 > vhi + 5
-        ? `Mer än vad fasen kräver (${vlo}–${vhi} km). Håll volymen och lägg energin på kvalitet, för att minska skaderisken.`
-        : `Bra nivå för ${phase.name.toLowerCase()} (${vlo}–${vhi} km). Håll den stabilt och prioritera kvaliteten i passen.`,
+  const loadIn = (a, b) => sum(runs.filter((r) => r.d > a && r.d <= b && r.load), (r) => r.load);
+  const l7 = loadIn(new Date(+now - 7 * DAY), now), l28 = loadIn(new Date(+now - 28 * DAY), now) / 4;
+  if (l28) tiles.push(["Senaste 7 dagarna", nf0.format(l7), l7 > l28 * 1.3 ? ["warn", `${Math.round((l7 / l28 - 1) * 100)} % över snittet`] : ["good", `snitt ${nf0.format(l28)}/vecka`]]);
+  const col = { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)" };
+  $("load-tiles").innerHTML = tiles.map(([k, v, [st, txt]]) => `<div class="tile"><span class="k">${k}</span><span class="v">${v}</span>
+      <span class="state"><i style="background:${col[st]}"></i>${txt}</span></div>`).join("");
+  const since = new Date(+now - 182 * DAY), pts = w.filter((x) => x.d >= since);
+  legend($("load-legend"), [["Kondition (CTL)", COLORS.cyan], ["Trötthet (ATL)", COLORS.violet]]);
+  lineChart($("load-chart"), {
+    series: [
+      { name: "Kondition", color: COLORS.cyan, points: pts.map((x) => ({ x: x.d, y: x.ctl })), endLabel: (p) => nf0.format(p.y) },
+      { name: "Trötthet", color: COLORS.violet, points: pts.map((x) => ({ x: x.d, y: x.atl })), endLabel: (p) => nf0.format(p.y), width: 1.5 },
+    ], height: 220, yMin: 0,
   });
-
-  // 4. Långpass
-  const recent21 = runs.filter((r) => now - r.d <= 21 * DAY);
-  const longest = Math.max(0, ...recent21.map((r) => r.distance_m / 1000));
-  const [llo, lhi] = phase.long;
-  recs.push({
-    status: longest >= llo ? "good" : "warn", cat: "Långpass",
-    title: `Längsta pass senaste 3 v: ${nf1.format(longest)} km`,
-    text: longest >= llo
-      ? `Bra. Fortsätt med ett långpass i veckan på <strong>${llo}–${lhi} km</strong> i lugnt tempo${weeksLeft <= 10 ? ", gärna med sista 5–8 km i måltempo" : ""}.`
-      : `Lägg in ett långpass i veckan och bygg upp till <strong>${llo}–${lhi} km</strong> i lugnt tempo (${fmtPace(ctx.zones.easy[1])}–${fmtPace(ctx.zones.easy[0])} /km).`,
-  });
-
-  // 5. Kvalitet
-  const recent14 = runs.filter((r) => now - r.d <= 14 * DAY);
-  const quality = recent14.filter((r) => r.distance_m >= 5000 && (r.moving_s / (r.distance_m / 1000) <= ctx.zones.threshold[0] + 10 ||
-    (r.eff["5K"] && r.eff["5K"] / 5 <= ctx.zones.threshold[0])));
-  const plan = {
-    "Grundfas": `1 tröskelpass i veckan, t.ex. <strong>3×10 min i ${fmtPace(ctx.zones.threshold[1])}–${fmtPace(ctx.zones.threshold[0])} /km</strong>, plus korta backar eller stegringar.`,
-    "Uppbyggnad": `2 kvalitetspass i veckan: <strong>tröskel 4×8 min i ${fmtPace(ctx.zones.threshold[1])} /km</strong> och <strong>5×2 km i ${fmtPace(goalPace)} /km</strong> (måltempo).`,
-    "Toppfas": `Loppspecifikt: <strong>3×5 km i ${fmtPace(goalPace)} /km</strong> och långpass med sista 8 km i måltempo.`,
-    "Nedtrappning": `Halvera volymen men behåll lite fart: <strong>4×1 km i ${fmtPace(goalPace)} /km</strong>.`,
-    "Efter loppet": "Lugna pass i 1–2 veckor innan nästa block.",
-  }[phase.name];
-  recs.push({
-    status: quality.length >= 2 ? "good" : quality.length === 1 ? "warn" : "bad", cat: "Kvalitet",
-    title: `${quality.length} kvalitetspass senaste 2 veckorna`,
-    text: plan,
-  });
-
-  // 6. Belastning
-  const lastW = [...wellness].reverse().find((w) => w.ctl != null);
-  if (lastW) {
-    const tsb = lastW.ctl - lastW.atl;
-    const past = wellness.find((w) => w.ctl != null && lastW.d - w.d <= 28 * DAY);
-    const ramp = past ? (lastW.ctl - past.ctl) / 4 : 0;
-    recs.push({
-      status: tsb < -25 ? "bad" : tsb > 10 && weeksLeft > 3 ? "warn" : "good", cat: "Belastning",
-      title: `Form ${tsb > 0 ? "+" : ""}${nf0.format(tsb)} · kondition ${ramp >= 0 ? "+" : ""}${nf1.format(ramp)}/v`,
-      text: tsb < -25 ? "Hög trötthet. Lägg in 2–3 lugna dagar innan nästa hårda pass."
-        : tsb > 10 && weeksLeft > 3 ? "Du är utvilad, så det finns utrymme att belasta mer. Konditionen (CTL) växer bara när belastningen ökar."
-          : ramp < 1 && weeksLeft > 3 ? "Formen är balanserad. Konditionen står still: öka belastningen försiktigt, ungefär 3–5 CTL-poäng per vecka."
-            : "Bra balans mellan träning och återhämtning.",
-    });
-  }
-
-  // 7. Återhämtning
-  const last7 = wellness.filter((w) => now - w.d <= 7 * DAY), base = wellness.filter((w) => now - w.d <= 60 * DAY);
-  const rhr7 = avg(last7.map((w) => w.restingHR).filter(Boolean)), rhrB = avg(base.map((w) => w.restingHR).filter(Boolean));
-  const hrv7 = avg(last7.map((w) => w.hrv).filter(Boolean)), hrvB = avg(base.map((w) => w.hrv).filter(Boolean));
-  const sleep7 = avg(last7.map((w) => w.sleepSecs).filter(Boolean));
-  if (rhr7 && hrv7) {
-    const stressed = rhr7 > rhrB + 3 || hrv7 < hrvB * 0.9;
-    recs.push({
-      status: stressed ? "warn" : "good", cat: "Återhämtning",
-      title: stressed ? "Kroppen visar tecken på trötthet" : "Återhämtningen ser bra ut",
-      text: `Vilopuls <strong>${nf0.format(rhr7)}</strong> (normalt ${nf0.format(rhrB)}), HRV <strong>${nf0.format(hrv7)} ms</strong> (normalt ${nf0.format(hrvB)})` +
-        (sleep7 ? `, sömn <strong>${nf1.format(sleep7 / 3600)} h</strong>` : "") + ". " +
-        (stressed ? "Byt dagens hårda pass mot ett lugnt." : sleep7 && sleep7 < 7 * 3600 ? "Sikta på minst 7 timmars sömn." : "Kör enligt plan."),
-    });
-  }
-
-  // 8. Testa formen
-  const lastHard = runs.find((r) => r.hmEq && r.hmEq <= (pred ? pred.hmEq * 1.03 : Infinity));
-  if (!pred || now - lastHard.d > 35 * DAY) {
-    recs.push({
-      status: "warn", cat: "Test",
-      title: "Dags att testa formen",
-      text: "Prognosen bygger på gamla insatser. Spring ett <strong>5 km-test eller ett 10 km-lopp</strong> för att uppdatera den.",
-    });
-  } else {
-    recs.push({
-      status: "info", cat: "Tempozoner",
-      title: "Dina tempon just nu",
-      text: `Lugnt <strong>${fmtPace(ctx.zones.easy[1])}–${fmtPace(ctx.zones.easy[0])}</strong> · tröskel <strong>${fmtPace(ctx.zones.threshold[1])}–${fmtPace(ctx.zones.threshold[0])}</strong> · intervall <strong>${fmtPace(ctx.zones.interval)}</strong> · mål <strong>${fmtPace(goalPace)}</strong> /km`,
-    });
-  }
-
-  const icon = { good: "✓", warn: "!", bad: "×", info: "i" };
-  const word = { good: "På rätt spår", warn: "Justera", bad: "Prioritera", info: "Info" };
-  $("rec-sub").textContent = `${phase.name} · ${Math.max(0, Math.floor(weeksLeft))} veckor till start · uppdateras automatiskt med varje pass`;
-  $("recs").innerHTML = recs.map((r) => `<article class="rec ${r.status}">
-      <div class="rec-head"><span class="rec-icon" aria-hidden="true">${icon[r.status]}</span>${esc(r.cat)}<span class="rec-status">${word[r.status]}</span></div>
-      <h3>${esc(r.title)}</h3><p>${r.text}</p></article>`).join("");
 }
 
 function renderVolume(ctx) {
-  const weeks = weeklyKm(ctx.runs, 26, ctx.now);
+  const weeks = weeklyKm(ctx.runs, 20, ctx.now);
   barChart($("vol-chart"), {
     bars: weeks.map((w) => ({ label: `v${w.week}`, values: [w.km], tip: `<div>Vecka ${w.week}</div><b>${nf1.format(w.km)} km</b> · ${w.runs.length} pass` })),
-    colors: [COLORS.cyan], band: ctx.phase.vol, labelEvery: 3,
+    colors: [COLORS.cyan], band: ctx.phase.vol, labelEvery: 4, height: 260,
   });
-}
-
-function renderIntensity(ctx) {
-  const { runs, now } = ctx;
-  const maxes = runs.filter((r) => r.max_hr && now - r.d < 365 * DAY).map((r) => r.max_hr).sort((a, b) => a - b);
-  const hrMax = maxes.length ? maxes[Math.floor(maxes.length * 0.98) - 1] || maxes[maxes.length - 1] : 195;
-  const zone = (r) => (!r.avg_hr ? null : r.avg_hr < hrMax * 0.78 ? 0 : r.avg_hr < hrMax * 0.87 ? 1 : 2);
-  const names = [`Lugnt (<${Math.round(hrMax * 0.78)})`, `Medel (${Math.round(hrMax * 0.78)}–${Math.round(hrMax * 0.87)})`, `Hårt (>${Math.round(hrMax * 0.87)})`];
-  const colors = [COLORS.z1, COLORS.z2, COLORS.z3];
-  legend($("int-legend"), names.map((n, i) => [n, colors[i], true]));
-  const weeks = weeklyKm(runs, 12, now);
-  barChart($("int-chart"), {
-    bars: weeks.map((w) => {
-      const v = [0, 0, 0];
-      for (const r of w.runs) { const z = zone(r); if (z != null) v[z] += r.distance_m / 1000; }
-      const pct = (x) => (sum(v) ? Math.round((x / sum(v)) * 100) : 0);
-      return { label: `v${w.week}`, values: v, tip: `<div>Vecka ${w.week}</div>` + v.map((x, i) => `<div class="row"><i style="background:${colors[i]}"></i>${names[i].split(" ")[0]}: <b>${nf1.format(x)} km</b> (${pct(x)} %)</div>`).join("") };
-    }),
-    colors, labelEvery: 2,
-  });
-}
-
-function renderLoad(ctx) {
-  const since = new Date(+ctx.now - 182 * DAY);
-  const w = ctx.wellness.filter((x) => x.d >= since && x.ctl != null);
-  const s = [
-    { name: "Kondition (CTL)", color: COLORS.cyan, points: w.map((x) => ({ x: x.d, y: x.ctl })), endLabel: (p) => nf0.format(p.y) },
-    { name: "Trötthet (ATL)", color: COLORS.violet, points: w.map((x) => ({ x: x.d, y: x.atl })), endLabel: (p) => nf0.format(p.y), width: 1.5 },
-  ];
-  legend($("load-legend"), [["Kondition (CTL), 42 dagars snitt", COLORS.cyan], ["Trötthet (ATL), 7 dagars snitt", COLORS.violet]]);
-  lineChart($("load-chart"), { series: s, height: 240, yMin: 0 });
 }
 
 function renderRecovery(ctx) {
   const since = new Date(+ctx.now - 90 * DAY);
   const w = ctx.wellness.filter((x) => x.d >= since);
-  const mini = (id, field, color, fmt, scale = 1) => {
-    const pts = w.map((x) => ({ d: x.d, v: x[field] != null ? x[field] * scale : null }));
-    const daily = pts.map((p) => ({ x: p.d, y: p.v }));
-    const roll = rolling(pts, 7, "v");
+  const mini = (id, field, name) => {
+    const pts = w.map((x) => ({ d: x.d, v: x[field] }));
     lineChart($(id), {
       series: [
-        { name: "Dag", color, points: daily, width: 1, faint: true },
-        { name: "7 dagars snitt", color, points: roll, endLabel: (p) => fmt(p.y) },
+        { name: `${name}, dag`, color: COLORS.cyan, points: pts.map((p) => ({ x: p.d, y: p.v })), width: 1, faint: true },
+        { name, color: COLORS.cyan, points: rolling(pts, 7, "v"), endLabel: (p) => nf0.format(p.y) },
       ],
-      height: 200, yFmt: fmt, tipFmt: fmt, yPad: 0.15,
+      height: 120, yPad: 0.15,
     });
   };
-  mini("rhr-chart", "restingHR", COLORS.cyan, (v) => nf0.format(v));
-  mini("hrv-chart", "hrv", COLORS.cyan, (v) => nf0.format(v));
-  mini("sleep-chart", "sleepSecs", COLORS.cyan, (v) => nf1.format(v), 1 / 3600);
+  mini("rhr-chart", "restingHR", "Vilopuls");
+  mini("hrv-chart", "hrv", "HRV");
 }
 
 function renderPBs(ctx) {
-  const yearAgo = new Date(+ctx.now - 365 * DAY);
-  $("pbs").innerHTML = PB_KEYS.map(([k, , label]) => {
-    let best = null, recent = null;
-    for (const r of ctx.runs) {
-      const t = r.eff[k];
-      if (!t) continue;
-      if (!best || t < best.t) best = { t, r };
-      if (r.d >= yearAgo && (!recent || t < recent.t)) recent = { t, r };
-    }
+  $("pbs").innerHTML = PB_KEYS.map(([k, meters, label]) => {
+    let best = null;
+    for (const r of ctx.runs) if (r.eff[k] && (!best || r.eff[k] < best.t)) best = { t: r.eff[k], r };
     if (!best) return "";
-    const km = PB_KEYS.find((p) => p[0] === k)[1] / 1000;
-    return `<div class="pb"><div class="k">${label}</div><div class="pb-time glow">${fmtDur(best.t)}</div>
-      <div class="pb-meta">${fmtPace(best.t / km)} /km · ${fmtDate(best.r.d)}</div>
-      ${recent && recent.r !== best.r ? `<div class="pb-recent">Senaste 12 mån: ${fmtDur(recent.t)}</div>` : recent ? `<div class="pb-recent">Satt under senaste året ✓</div>` : ""}</div>`;
+    return `<div class="pb"><span class="k">${label}</span><div class="pb-time">${fmtDur(best.t)}</div>
+      <div class="pb-meta">${fmtPace(best.t / (meters / 1000))} /km · ${fmtDate(best.r.d, { month: "short", year: "numeric" })}</div></div>`;
   }).join("");
 }
 
 function routeSvg(route) {
-  if (!route || route.length < 2) return `<svg class="route" viewBox="0 0 56 56" aria-hidden="true"><rect x="0.5" y="0.5" width="55" height="55"/></svg>`;
+  if (!route || route.length < 2) return `<svg class="route" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10"/></svg>`;
   const k = Math.cos((route[0][0] * Math.PI) / 180);
   const pts = route.map(([lat, lng]) => [lng * k, -lat]);
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
   const minX = Math.min(...xs), minY = Math.min(...ys);
   const span = Math.max(Math.max(...xs) - minX, Math.max(...ys) - minY) || 1;
-  const pad = 7, size = 56 - 2 * pad;
+  const pad = 7, size = 48 - 2 * pad;
   const offX = pad + (size - ((Math.max(...xs) - minX) / span) * size) / 2, offY = pad + (size - ((Math.max(...ys) - minY) / span) * size) / 2;
   const d = pts.map((p, i) => `${i ? "L" : "M"}${(offX + ((p[0] - minX) / span) * size).toFixed(1)},${(offY + ((p[1] - minY) / span) * size).toFixed(1)}`).join("");
-  return `<svg class="route" viewBox="0 0 56 56" aria-hidden="true"><rect x="0.5" y="0.5" width="55" height="55"/><path d="${d}"/></svg>`;
+  return `<svg class="route" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10"/><path d="${d}"/></svg>`;
 }
 
 function renderRuns(ctx) {
   $("runs").innerHTML = ctx.runs.slice(0, 4).map((r) => `<article class="run">${routeSvg(r.route)}
     <div><h3>${esc(r.name || "Löppass")}</h3><div class="run-meta">${fmtDate(r.d, { weekday: "short", day: "numeric", month: "short" })}${r.avg_hr ? ` · ${r.avg_hr} bpm` : ""}</div></div>
-    <div class="run-nums">${nf1.format(r.distance_m / 1000)} km<span>${fmtPace(r.moving_s / (r.distance_m / 1000))} /km · ${fmtDur(r.moving_s)}</span></div></article>`).join("");
-}
-
-function renderYears(ctx) {
-  const years = {};
-  for (const r of ctx.runs) years[r.d.getFullYear()] = (years[r.d.getFullYear()] || 0) + r.distance_m / 1000;
-  const keys = Object.keys(years).sort();
-  barChart($("year-chart"), {
-    bars: keys.map((y) => ({ label: y, values: [years[y]], tip: `<div>${y}</div><b>${nf0.format(years[y])} km</b> · ${ctx.runs.filter((r) => r.d.getFullYear() === +y).length} pass` })),
-    colors: [COLORS.cyan], height: 200, valueLabels: "all",
-  });
+    <div class="run-nums">${nf1.format(r.distance_m / 1000)} km<span>${fmtPace(r.moving_s / (r.distance_m / 1000))} /km</span></div></article>`).join("");
 }
 
 // ---------------------------------------------------------------- start
@@ -591,7 +578,6 @@ async function main() {
   const now = new Date();
   const weeksLeft = (RACE.date - now) / (7 * DAY);
   const pred = predictionAt(runs, now);
-  // Tempozoner från bästa aktuella insats (eller VO2max om ingen finns)
   const lastVo2 = [...wellness].reverse().find((w) => w.vo2max);
   const vdot = pred ? vdotFrom(RACE.dist, pred.hmEq) : lastVo2 ? lastVo2.vo2max : 50;
   const zones = {
@@ -599,22 +585,26 @@ async function main() {
     threshold: [paceAtFraction(vdot, 0.86), paceAtFraction(vdot, 0.89)],
     interval: paceAtFraction(vdot, 0.975),
   };
-  const ctx = { runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones };
-
-  $("sync").textContent = `SYNK ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).toUpperCase()}`;
-  window.__render = () => {
-    for (const fn of sections) {
-      try { fn(ctx); } catch (err) { console.error(fn.name, err); }
-    }
+  const last7 = wellness.filter((w) => now - w.d <= 7 * DAY), base = wellness.filter((w) => now - w.d <= 60 * DAY);
+  const recovery = {
+    rhr7: avg(last7.map((w) => w.restingHR).filter(Boolean)), rhrB: avg(base.map((w) => w.restingHR).filter(Boolean)),
+    hrv7: avg(last7.map((w) => w.hrv).filter(Boolean)), hrvB: avg(base.map((w) => w.hrv).filter(Boolean)),
+    sleep7: avg(last7.map((w) => w.sleepSecs).filter(Boolean)),
   };
-  let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(window.__render, 200); });
-  const sections = [renderHero, renderPrediction, renderRecs, renderVolume, renderIntensity, renderLoad, renderRecovery, renderPBs, renderRuns, renderYears];
-  for (const fn of sections) {
-    try { fn(ctx); } catch (err) { console.error(fn.name, err); }
-  }
+  recovery.stressed = !!(recovery.rhr7 && recovery.hrv7 && (recovery.rhr7 > recovery.rhrB + 3 || recovery.hrv7 < recovery.hrvB * 0.9));
+  const ctx = {
+    runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones, recovery,
+    course: courseCost(runs), goalPace: Math.floor(RACE.goal / (RACE.dist / 1000)),
+  };
+
+  $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  const sections = [renderHero, renderPlan, renderRecs, renderPrediction, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
+  const render = () => { for (const fn of sections) { try { fn(ctx); } catch (err) { console.error(fn.name, err); } } };
+  render();
+  let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 200); });
 }
 
 main().catch((err) => {
   console.error(err);
-  $("sync").textContent = "KUNDE INTE LÄSA DATA";
+  $("sync").textContent = "Kunde inte läsa data";
 });
