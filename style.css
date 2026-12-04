@@ -76,6 +76,9 @@ section { margin: 40px 0; }
 .pb-time { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; margin: 4px 0; font-variant-numeric: tabular-nums; }
 .pb-date { color: var(--text-2); font-size: .85rem; }
 
+#health { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 560px) { #health { grid-template-columns: repeat(2, 1fr); } }
+
 /* Pass */
 .runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; margin-top: 12px; }
 .run { padding: 18px; display: grid; grid-template-columns: 72px 1fr; gap: 16px; align-items: start; }
