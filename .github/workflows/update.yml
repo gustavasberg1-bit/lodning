@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
 
@@ -50,5 +50,25 @@ jobs:
         with:
           path: .
 
+      # GitHub Pages har ibland tillfälliga fel ("try again later"). Försök då igen
+      # två gånger innan körningen räknas som misslyckad.
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Vänta innan nytt försök
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Vänta innan sista försöket
+        if: steps.deploy2.outcome == 'failure'
+        run: sleep 180
+
+      - id: deploy3
+        if: steps.deploy2.outcome == 'failure'
         uses: actions/deploy-pages@v5
