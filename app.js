@@ -387,8 +387,9 @@ function renderPlan(ctx) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
     let s = tpl[(d.getDay() + 6) % 7];
     // Trött enligt vilopuls/HRV: byt första hårda passet de närmaste två dagarna mot lugnt
-    if (recovery.stressed && !swapped && i <= 1 && s.t === "hard") {
-      s = { t: "easy", title: "Lugnt (anpassat)", desc: () => "Vilopuls/HRV visar trötthet. Det hårda passet flyttas.", share: s.share };
+    if (recovery.stressed && !swapped && i <= 1 && (s.t === "hard" || (recovery.todayBad && i === 0 && s.t === "long"))) {
+      const what = s.t === "long" ? "Långpasset" : "Det hårda passet";
+      s = { t: "easy", title: "Lugnt (anpassat)", desc: () => (recovery.todayBad ? `Dålig återhämtning i natt. ${what} flyttas till en bättre dag.` : "Vilopuls/HRV visar trötthet. Det hårda passet flyttas."), share: s.share };
       swapped = true;
     }
     const km = s.t === "rest" ? 0 : s.t === "long" ? long : Math.max(5, Math.round(((target - long) * (s.share || 0)) / shareSum));
@@ -408,58 +409,172 @@ function renderPlan(ctx) {
 }
 
 // ---- Läget
-function renderRecs(ctx) {
-  const { runs, now, pred, course, phase, recovery } = ctx;
-  const recs = [];
+// ---- Läget: en pool av regler. Varje regel bedömer en sak och får en vikt; de fyra viktigaste visas.
+const REC_COUNT = 4;
+const isQuality = (r, zones) => {
+  const km = r.distance_m / 1000;
+  return km >= 3 && ((r.eff["1K"] && r.eff["1K"] <= zones.threshold[0]) || r.moving_s / km <= zones.threshold[0] + 5);
+};
+const daysAgo = (now, d) => Math.floor((now - d) / DAY);
+const agoText = (n) => (n === 0 ? "idag" : n === 1 ? "igår" : `för ${n} dagar sedan`);
 
-  // Prognos och bana
-  if (pred) {
+const REC_RULES = [
+  // Återhämtning idag: reagerar på en enskild dålig natt, inte bara 7-dagarssnittet
+  function recoveryToday({ recovery }) {
+    const t = recovery.today;
+    if (!t) return null;
+    const flags = [];
+    if (t.hrv && recovery.hrvB && t.hrv < recovery.hrvB * 0.75) flags.push(`HRV <strong>${nf0.format(t.hrv)} ms</strong> (normalt ${nf0.format(recovery.hrvB)})`);
+    if (t.restingHR && recovery.rhrB && t.restingHR > recovery.rhrB + 5) flags.push(`vilopuls <strong>${t.restingHR}</strong> (normalt ${nf0.format(recovery.rhrB)})`);
+    if (t.sleepSecs && t.sleepSecs < 6.5 * 3600) flags.push(`sömn <strong>${nf1.format(t.sleepSecs / 3600)} h</strong>`);
+    if (!flags.length) return null;
+    return { tag: "recovery", status: flags.length >= 2 ? "bad" : "warn", prio: 92,
+      title: flags.length >= 2 ? "Dålig återhämtning i natt" : "En sämre natt",
+      text: `${flags.join(", ")}. Kör lugnt eller vila idag och ta det hårda passet när värdena är tillbaka.` };
+  },
+  function recoveryWeek({ recovery }) {
+    if (!recovery.rhr7 || !recovery.hrv7) return null;
+    const txt = `Vilopuls <strong>${nf0.format(recovery.rhr7)}</strong> (normalt ${nf0.format(recovery.rhrB)}), HRV <strong>${nf0.format(recovery.hrv7)} ms</strong> (normalt ${nf0.format(recovery.hrvB)})` +
+      (recovery.sleep7 ? `, sömn <strong>${nf1.format(recovery.sleep7 / 3600)} h</strong>` : "") + " i snitt senaste veckan. ";
+    if (recovery.weekStressed) return { tag: "recovery", status: "warn", prio: 82, title: "Kroppen är trött", text: txt + "Planen har flyttat nästa hårda pass." };
+    if (recovery.sleep7 && recovery.sleep7 < 7 * 3600) return { tag: "recovery", status: "warn", prio: 45, title: "Lite sömn", text: txt + "Sikta på minst 7 timmar, det är där formen byggs." };
+    return { tag: "recovery", status: "good", prio: 18, title: "Återhämtningen ser bra ut", text: txt + "Kör enligt plan." };
+  },
+  // Belastning: för snabb ökning ger skador
+  function loadSpike({ wellness }) {
+    const w = wellness.filter((x) => x.ctl != null), last = w[w.length - 1];
+    if (!last || !last.ctl) return null;
+    const ratio = last.atl / last.ctl;
+    if (ratio > 1.5) return { tag: "load", status: "bad", prio: 88, title: "Belastningen ökar för snabbt", text: `Kvoten är <strong>${nf1.format(ratio)}</strong>, långt över 1,3. Hög skaderisk: kör bara lugnt tills den är nere.` };
+    if (ratio > 1.3) return { tag: "load", status: "warn", prio: 72, title: "Hög belastning just nu", text: `Kvoten är <strong>${nf1.format(ratio)}</strong> (lagom är 0,8–1,3). Håll volymen och skippa extra pass den här veckan.` };
+    return null;
+  },
+  function fitnessTrend({ wellness }) {
+    const w = wellness.filter((x) => x.ctl != null), last = w[w.length - 1];
+    if (!last) return null;
+    const past = w.find((x) => last.d - x.d <= 28 * DAY);
+    const ramp = past ? (last.ctl - past.ctl) / 4 : 0;
+    if (ramp < -1) return { tag: "fitness", status: "warn", prio: 62, title: "Konditionen sjunker", text: `Minus <strong>${nf1.format(-ramp)}</strong> per vecka senaste månaden. Mer regelbundna pass vänder trenden, även korta.` };
+    if (ramp >= 2) return { tag: "fitness", status: "good", prio: 30, title: "Konditionen ökar", text: `Plus <strong>${nf1.format(ramp)}</strong> per vecka senaste månaden. Bra takt, håll den.` };
+    return null;
+  },
+  // Kontinuitet
+  function gap({ runs, now, phase }) {
+    if (!runs.length) return null;
+    const n = daysAgo(now, runs[0].d);
+    if (n < 4) return null;
+    return { tag: "consistency", status: "warn", prio: 70, title: `Inget pass på ${n} dagar`,
+      text: phase.name === "Nedtrappning" ? "Vila är bra nu, men håll igång benen med korta lugna pass." : "Börja med ett lugnt pass. Kontinuitet slår enstaka hårda veckor." };
+  },
+  // Kvalitet
+  function quality({ runs, now, zones, phase }) {
+    if (["Nedtrappning", "Efter loppet"].includes(phase.name)) return null;
+    const q = runs.filter((r) => isQuality(r, zones));
+    const last = q[0], n = last ? daysAgo(now, last.d) : 99;
+    const recent = q.filter((r) => now - r.d <= 14 * DAY).length;
+    if (n >= 10) return { tag: "quality", status: "warn", prio: 64, title: `Inget kvalitetspass på ${n >= 99 ? "länge" : n + " dagar"}`,
+      text: `Sub 80 kräver fart. Lägg in ett tröskelpass i <strong>${fmtPace(zones.threshold[1])}–${fmtPace(zones.threshold[0])} /km</strong> den här veckan.` };
+    if (recent >= 2) return { tag: "quality", status: "good", prio: 22, title: `${recent} kvalitetspass senaste 2 veckorna`, text: `Senaste var ${agoText(n)}. Bra balans, fortsätt med två i veckan.` };
+    return { tag: "quality", status: "info", prio: 35, title: `Ett kvalitetspass senaste 2 veckorna`, text: `Senaste var ${agoText(n)}. Sikta på två i veckan: tröskel och backar.` };
+  },
+  // Lugna pass i lugnt tempo
+  function easyPace({ runs, now, zones }) {
+    const easy = runs.filter((r) => now - r.d <= 14 * DAY && r.distance_m > 4000 && !isQuality(r, zones));
+    if (easy.length < 3) return null;
+    const fast = easy.filter((r) => r.moving_s / (r.distance_m / 1000) < zones.easy[1] - 10).length;
+    if (fast / easy.length < 0.5) return null;
+    return { tag: "easy", status: "warn", prio: 48, title: "De lugna passen går för fort", text: `${fast} av ${easy.length} lugna pass senaste 2 veckorna var snabbare än <strong>${fmtPace(zones.easy[1])} /km</strong>. Lugnare där gör kvalitetspassen bättre.` };
+  },
+  // Långpass
+  function longRun({ runs, now, phase }) {
+    const r14 = runs.filter((r) => now - r.d <= 14 * DAY);
+    const longest = Math.max(0, ...r14.map((r) => r.distance_m / 1000));
+    const ok = longest >= phase.long[0];
+    return { tag: "long", status: ok ? "good" : "warn", prio: ok ? 20 : 55, title: `Längsta pass ${nf1.format(longest)} km`,
+      text: ok ? `Senaste 2 veckorna, inom målet ${phase.long[0]}–${phase.long[1]} km för ${phase.name.toLowerCase()}.` : `Senaste 2 veckorna. Målet i ${phase.name.toLowerCase()} är <strong>${phase.long[0]}–${phase.long[1]} km</strong> en gång i veckan.` };
+  },
+  // Backar, för broarna
+  function hills({ runs, now, course }) {
+    const hilly = runs.filter((r) => now - r.d <= 21 * DAY && r.distance_m > 3000 && r.elev_m / (r.distance_m / 1000) >= 8).length;
+    const elev = course.varvet ? `ca ${course.varvet.elev_m} höjdmeter` : "två broar";
+    if (hilly >= 2) return { tag: "hills", status: "good", prio: 15, title: `${hilly} kuperade pass senaste 3 veckorna`, text: `Bra förberedelse för broarna (${elev}).` };
+    return { tag: "hills", status: "warn", prio: 46, title: hilly ? "Bara ett kuperat pass" : "Inga kuperade pass", text: `Senaste 3 veckorna. Varvet har ${elev}: lägg <strong>långpasset på kuperad mark</strong> och kör <strong>backar en gång i veckan</strong>.` };
+  },
+  // Volym
+  function volume({ runs, now, phase }) {
+    const vol4 = avg(weeklyKm(runs, 5, now).slice(0, 4).map((w) => w.km));
+    const [lo, hi] = phase.vol;
+    if (vol4 < lo) return { tag: "volume", status: "warn", prio: 50, title: `${nf0.format(vol4)} km/vecka senaste månaden`, text: `Målet i ${phase.name.toLowerCase()} är <strong>${lo}–${hi} km</strong>. Öka högst 10 % per vecka och gör var fjärde vecka lättare.` };
+    if (vol4 > hi + 5) return { tag: "volume", status: "info", prio: 32, title: `${nf0.format(vol4)} km/vecka, över målet`, text: `Målet är ${lo}–${hi} km. Håll volymen och lägg energin på kvalitet.` };
+    return { tag: "volume", status: "good", prio: 16, title: `${nf0.format(vol4)} km/vecka`, text: `Inom målet ${lo}–${hi} km. Bra nivå.` };
+  },
+  // Prognosens utveckling
+  function predTrend({ runs, now, pred, course }) {
+    if (!pred) return null;
+    const before = predictionAt(runs, new Date(+now - 28 * DAY));
+    if (!before) return null;
+    const diff = before.hmEq - pred.hmEq;
+    if (diff >= 15) return { tag: "prediction", status: "good", prio: 66, title: `Prognosen ${fmtDur(diff)} bättre på 4 veckor`, text: `Nu <strong>${fmtDur(pred.hmEq + course.cost)}</strong> på Varvet, tack vare ditt pass ${fmtDate(pred.d, { day: "numeric", month: "short" })}.` };
+    if (diff <= -15) return { tag: "prediction", status: "warn", prio: 58, title: `Prognosen ${fmtDur(-diff)} sämre än för 4 veckor sedan`, text: `Den bästa insatsen har fallit ur 8-veckorsfönstret. Ett snabbt pass eller lopp tar tillbaka den.` };
+    return null;
+  },
+  // Prognosen bygger på ett gammalt pass
+  function predStale({ now, pred }) {
+    if (!pred) return null;
+    const age = daysAgo(now, pred.d), left = PRED_WINDOW_DAYS - age;
+    if (age < 35) return null;
+    return { tag: "test", status: "info", prio: 52, title: "Dags att testa formen",
+      text: `Prognosen bygger på ett pass ${fmtDate(pred.d, { day: "numeric", month: "short" })} som faller bort om <strong>${left} dagar</strong>. Kör ett 5 km- eller 10 km-test, eller ett lopp, så blir prognosen aktuell.` };
+  },
+  // Nya personbästa
+  function newPB({ runs, now }) {
+    const hits = [];
+    for (const [k, meters, label] of PB_KEYS) {
+      let best = null;
+      for (const r of runs) if (r.eff[k] && (!best || r.eff[k] < best.t)) best = { t: r.eff[k], r };
+      if (best && now - best.r.d <= 14 * DAY) hits.push(`<strong>${label} ${fmtDur(best.t)}</strong>`);
+    }
+    if (!hits.length) return null;
+    return { tag: "pb", status: "good", prio: 76, title: hits.length > 1 ? "Nya personbästa" : "Nytt personbästa", text: `${hits.join(", ")} senaste 2 veckorna. Formen är på väg upp.` };
+  },
+  // Vad som krävs för sub 80, alltid tillgänglig som bakgrund
+  function course({ pred, course }) {
+    if (!pred) return null;
     const flatNeeded = RACE.goal - course.cost;
     const need10 = flatNeeded / Math.pow(RACE.dist / 10000, 1.06), need5 = flatNeeded / Math.pow(RACE.dist / 5000, 1.06);
     const gap = pred.hmEq + course.cost - RACE.goal;
-    recs.push({
-      status: gap <= 0 ? "good" : "warn",
-      title: `Broarna kostar dig ca ${fmtDur(course.cost)}`,
-      text: (course.ref ? `Varvet ${course.varvet.d.getFullYear()} (${fmtDur(course.varvet.moving_s)}, ${course.varvet.elev_m} höjdmeter) jämfört med din 10 km samma period. ` : "") +
-        `Sub 80 på Varvet kräver platt form för <strong>${fmtDur(flatNeeded)}</strong>, ungefär <strong>10 km på ${fmtDur(need10)}</strong> eller <strong>5 km på ${fmtDur(need5)}</strong>.`,
-    });
+    return { tag: "course", status: gap <= 0 ? "good" : "info", prio: 28, title: `Broarna kostar dig ca ${fmtDur(course.cost)}`,
+      text: `Sub 80 på Varvet kräver platt form för <strong>${fmtDur(flatNeeded)}</strong>, ungefär <strong>10 km på ${fmtDur(need10)}</strong> eller <strong>5 km på ${fmtDur(need5)}</strong>.` };
+  },
+  // Fasbyte inom en vecka
+  function phaseChange({ weeksLeft }) {
+    const edges = [[16, "Uppbyggnad"], [8, "Toppfas"], [2, "Nedtrappning"], [0, "Loppvecka"]];
+    for (const [w, name] of edges) {
+      const until = weeksLeft - w;
+      if (until > 0 && until <= 1) {
+        const p = name === "Loppvecka" ? null : phaseFor(w - 0.01);
+        return { tag: "phase", status: "info", prio: 60, title: `${name} börjar om ${Math.max(1, Math.round(until * 7))} dagar`,
+          text: p ? `${p.short}. Volym <strong>${p.vol[0]}–${p.vol[1]} km/vecka</strong>, långpass ${p.long[0]}–${p.long[1]} km. Planen ändras automatiskt.` : "Vila, sov, och spring bara korta lugna pass med några stegringar." };
+      }
+    }
+    return null;
+  },
+];
+
+function renderRecs(ctx) {
+  const all = [];
+  for (const rule of REC_RULES) {
+    try { const r = rule(ctx); if (r) all.push(r); } catch (err) { console.error(rule.name, err); }
   }
-
-  // Volym
-  const vol4 = avg(weeklyKm(runs, 5, now).slice(0, 4).map((w) => w.km));
-  const [vlo, vhi] = phase.vol;
-  recs.push({
-    status: vol4 >= vlo && vol4 <= vhi + 5 ? "good" : "warn",
-    title: `${nf0.format(vol4)} km/vecka senaste månaden`,
-    text: vol4 < vlo ? `Målet i ${phase.name.toLowerCase()} är <strong>${vlo}–${vhi} km</strong>. Öka högst 10 % per vecka och gör var fjärde vecka lättare.`
-      : vol4 > vhi + 5 ? `Över målet ${vlo}–${vhi} km. Håll volymen och lägg energin på kvalitet.`
-        : `Bra nivå. Håll den och prioritera kvaliteten.`,
-  });
-
-  // Backar och långpass
-  const recent21 = runs.filter((r) => now - r.d <= 21 * DAY);
-  const longest = Math.max(0, ...recent21.map((r) => r.distance_m / 1000));
-  const hilly = recent21.filter((r) => r.distance_m > 3000 && r.elev_m / (r.distance_m / 1000) >= 8).length;
-  recs.push({
-    status: longest >= phase.long[0] && hilly >= 2 ? "good" : "warn",
-    title: `Långpass ${nf1.format(longest)} km · ${hilly} kuperade pass`,
-    text: `Senaste 3 veckorna. Varvet har ${course.varvet ? `ca ${course.varvet.elev_m} höjdmeter` : "två broar"}, så lägg <strong>långpasset på kuperad mark</strong> och kör <strong>backar en gång i veckan</strong>. Mål för långpasset: <strong>${phase.long[0]}–${phase.long[1]} km</strong>.`,
-  });
-
-  // Återhämtning
-  if (recovery.rhr7 && recovery.hrv7) {
-    recs.push({
-      status: recovery.stressed ? "warn" : "good",
-      title: recovery.stressed ? "Kroppen är trött" : "Återhämtningen ser bra ut",
-      text: `Vilopuls <strong>${nf0.format(recovery.rhr7)}</strong> (normalt ${nf0.format(recovery.rhrB)}), HRV <strong>${nf0.format(recovery.hrv7)} ms</strong> (normalt ${nf0.format(recovery.hrvB)})` +
-        (recovery.sleep7 ? `, sömn <strong>${nf1.format(recovery.sleep7 / 3600)} h</strong>` : "") + ". " +
-        (recovery.stressed ? "Planen nedan har flyttat nästa hårda pass." : recovery.sleep7 && recovery.sleep7 < 7 * 3600 ? "Sikta på minst 7 timmars sömn." : "Kör enligt plan."),
-    });
-  }
-
-  const icon = { good: "✓", warn: "!", bad: "×" };
-  $("rec-sub").textContent = `${phase.name} · uppdateras med varje pass`;
-  $("recs").innerHTML = recs.map((r) => `<article class="rec ${r.status}"><span class="rec-icon" aria-label="${r.status === "good" ? "Bra" : "Justera"}">${icon[r.status]}</span>
+  // Viktigast först, högst ett kort per ämne
+  all.sort((a, b) => b.prio - a.prio);
+  const seen = new Set(), recs = [];
+  for (const r of all) { if (!seen.has(r.tag) && recs.length < REC_COUNT) { seen.add(r.tag); recs.push(r); } }
+  const icon = { good: "✓", warn: "!", bad: "×", info: "i" };
+  const aria = { good: "Bra", warn: "Justera", bad: "Varning", info: "Info" };
+  const warn = all.filter((r) => r.status === "warn" || r.status === "bad").length;
+  $("rec-sub").textContent = `${ctx.phase.name} · ${warn ? `${warn} saker att justera` : "inget att justera"} · viktigast först`;
+  $("recs").innerHTML = recs.map((r) => `<article class="rec ${r.status}"><span class="rec-icon" aria-label="${aria[r.status]}">${icon[r.status]}</span>
       <h3>${esc(r.title)}</h3><p>${r.text}</p></article>`).join("");
 }
 
@@ -661,12 +776,19 @@ async function main() {
     hrv7: avg(last7.map((w) => w.hrv).filter(Boolean)), hrvB: avg(base.map((w) => w.hrv).filter(Boolean)),
     sleep7: avg(last7.map((w) => w.sleepSecs).filter(Boolean)),
   };
-  recovery.stressed = !!(recovery.rhr7 && recovery.hrv7 && (recovery.rhr7 > recovery.rhrB + 3 || recovery.hrv7 < recovery.hrvB * 0.9));
+  recovery.weekStressed = !!(recovery.rhr7 && recovery.hrv7 && (recovery.rhr7 > recovery.rhrB + 3 || recovery.hrv7 < recovery.hrvB * 0.9));
+  // Dagens värden (senaste natten) så att en enskild dålig natt syns direkt
+  const lastW = wellness[wellness.length - 1];
+  recovery.today = lastW && now - lastW.d <= 1.5 * DAY ? lastW : null;
+  const tw = recovery.today;
+  recovery.todayBad = !!(tw && ((tw.hrv && recovery.hrvB && tw.hrv < recovery.hrvB * 0.75) || (tw.restingHR && recovery.rhrB && tw.restingHR > recovery.rhrB + 5)));
+  recovery.stressed = recovery.weekStressed || recovery.todayBad;
   const ctx = {
     runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones, recovery,
     course: courseCost(runs), goalPace: Math.floor(RACE.goal / (RACE.dist / 1000)),
   };
   ctx.week = weekTarget(runs, now, ctx.phase);
+  window.__ctx = ctx; window.__rules = REC_RULES; window.__pred = predictionAt;   // för felsökning i konsolen
 
   $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
   const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];

@@ -162,3 +162,5 @@ h2 { font-size: .8rem; font-weight: 600; letter-spacing: .14em; text-transform: 
 .pb-pct { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: .78rem; color: var(--text-2); }
 .pb-pct b { color: var(--accent); font-family: var(--mono); font-weight: 600; }
 .pb-pct.muted { opacity: .6; }
+.info .rec-icon { background: var(--accent); font-style: italic; font-family: Georgia, serif; }
+.bad .rec-icon { font-size: .8rem; }
