@@ -179,3 +179,5 @@ h2 { font-size: .8rem; font-weight: 600; letter-spacing: .14em; text-transform: 
 .alm-you-line { stroke: var(--accent); stroke-width: 2; }
 .alm-goal { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
 @media (max-width: 760px) { .alm-grid { grid-template-columns: 1fr; } }
+.tiles.tiles-3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 480px) { .tiles.tiles-3 { grid-template-columns: 1fr; } }

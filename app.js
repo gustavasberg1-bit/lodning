@@ -133,6 +133,10 @@ function lineChart(el, { series, refs = [], yFmt = (v) => nf0.format(v), tipFmt 
   }
   const usedY = [];
   for (const ser of series) {
+    if (ser.dots) {
+      for (const p of ser.points) if (p.y != null && p.y >= lo && p.y <= hi) s += `<circle cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="2.2" fill="${ser.color}" opacity=".45"/>`;
+      continue;
+    }
     let d = "", pen = false;
     for (const p of ser.points) {
       if (p.y == null || p.y < lo || p.y > hi) { pen = false; continue; }
@@ -546,6 +550,15 @@ const REC_RULES = [
     return { tag: "course", status: gap <= 0 ? "good" : "info", prio: 28, title: `Broarna kostar dig ca ${fmtDur(course.cost)}`,
       text: `Sub 80 på Varvet kräver platt form för <strong>${fmtDur(flatNeeded)}</strong>, ungefär <strong>10 km på ${fmtDur(need10)}</strong> eller <strong>5 km på ${fmtDur(need5)}</strong>.` };
   },
+  // Löpekonomi: samma puls, snabbare tempo = bättre form
+  function economyTrend(ctx) {
+    const e = economy(ctx), cur = e.trendAt(ctx.now), past = e.trendAt(new Date(+ctx.now - 56 * DAY));
+    if (!cur || !past) return null;
+    const d = cur - past;
+    if (d <= -5) return { tag: "economy", status: "good", prio: 42, title: `Löpekonomin ${Math.round(-d)} s/km bättre`, text: `Vid ${e.ref} bpm springer du nu <strong>${fmtPace(cur)} /km</strong> på lugna pass, mot ${fmtPace(past)} för 8 veckor sedan. Grundträningen ger effekt.` };
+    if (d >= 8) return { tag: "economy", status: "warn", prio: 44, title: `Löpekonomin ${Math.round(d)} s/km sämre`, text: `Samma puls ger långsammare tempo än för 8 veckor sedan. Ofta trötthet, värme eller sjukdom på gång. Prioritera sömn och lugna pass.` };
+    return null;
+  },
   // Fasbyte inom en vecka
   function phaseChange({ weeksLeft }) {
     const edges = [[16, "Uppbyggnad"], [8, "Toppfas"], [2, "Nedtrappning"], [0, "Loppvecka"]];
@@ -838,6 +851,68 @@ function renderAlmgren(ctx) {
   $("alm-note").textContent = `Almgrens ${ALMGREN.label} plus samma andel för broarna som banan kostar dig. Din tid: ${mineSrc} (${fmtDur(mine)}). Fart längs banan justerad för backarna. Bana: Göteborgsvarvet 2026.`;
 }
 
+// ---- Löpekonomi: tempo vid samma puls på lugna pass
+// Tempot räknas om till en fast referenspuls (andel av pulsreserven) och justeras för backar (1 höjdmeter ≈ 6 m platt).
+function economy(ctx) {
+  if (ctx._econ) return ctx._econ;
+  const { runs, wellness, zones } = ctx;
+  const maxHrs = runs.map((r) => r.max_hr).filter(Boolean).sort((a, b) => a - b);
+  const hrMax = maxHrs.length ? maxHrs[Math.floor(maxHrs.length * 0.98)] : 190;
+  const rhrs = wellness.map((w) => w.restingHR).filter(Boolean).sort((a, b) => a - b);
+  const restBase = rhrs.length ? rhrs[Math.floor(rhrs.length / 2)] : 50;
+  const restByDay = new Map(wellness.filter((w) => w.restingHR).map((w) => [w.date, w.restingHR]));
+  const cand = runs.filter((r) => r.avg_hr && r.distance_m >= 5000 && r.moving_s >= 1200 && r.avg_hr >= hrMax * 0.7 && r.avg_hr <= hrMax * 0.85 && !isQuality(r, zones));
+  const ref = Math.round(avg(cand.map((r) => r.avg_hr)) / 5) * 5 || 145;
+  const pts = [];
+  for (const r of cand) {
+    const rest = restByDay.get(dayKey(r.d)) || restBase;
+    const scale = (r.avg_hr - rest) / (ref - rest);
+    if (scale < 0.8 || scale > 1.25) continue;
+    const pace = r.moving_s / ((r.distance_m + 6 * (r.elev_m || 0)) / 1000);
+    pts.push({ x: r.d, y: pace * scale, r });
+  }
+  pts.sort((a, b) => a.x - b.x);
+  // Trend: snitt av passen senaste 6 veckorna (minst 3 pass)
+  const trend = pts.map((p) => {
+    const win = pts.filter((q) => q.x <= p.x && p.x - q.x <= 42 * DAY);
+    return { x: p.x, y: win.length >= 3 ? avg(win.map((q) => q.y)) : null };
+  });
+  const trendAt = (d) => { const t = [...trend].reverse().find((p) => p.x <= d && p.y != null); return t && d - t.x <= 30 * DAY ? t.y : null; };
+  return (ctx._econ = { pts, trend, ref, hrMax, trendAt });
+}
+
+function renderEconomy(ctx) {
+  const { now } = ctx;
+  const e = economy(ctx);
+  const cur = e.trendAt(now);
+  const cmp = (days) => { const v = e.trendAt(new Date(+now - days * DAY)); return cur && v ? cur - v : null; };
+  const d3 = cmp(91);
+  const best = e.trend.filter((p) => p.y != null).reduce((b, p) => (!b || p.y < b.y ? p : b), null);
+  const sgn = (d) => (Math.abs(d) < 0.5 ? "±0 s" : `${d > 0 ? "+" : "−"}${Math.abs(Math.round(d))} s`);
+  const state = (d) => d == null ? ["warn", "För lite data"] : d <= -3 ? ["good", `${Math.round(-d)} s/km snabbare`] : d >= 3 ? ["warn", `${Math.round(d)} s/km långsammare`] : ["good", "Oförändrat"];
+  const col = { good: "var(--good)", warn: "var(--warn)" };
+  const tiles = [
+    ["Nu", cur ? `${fmtPace(cur)}` : "–", [cur ? "good" : "warn", cur ? `/km vid ${e.ref} bpm` : "För få lugna pass"]],
+    ["Mot 3 mån sedan", d3 == null ? "–" : sgn(d3), state(d3)],
+    ["Bästa period", best ? fmtPace(best.y) : "–", best ? [cur && cur - best.y <= 3 ? "good" : "warn",
+      `${fmtDate(best.x, { month: "short", year: "numeric" })}${cur ? ` · ${Math.round(cur - best.y)} s/km kvar` : ""}`] : ["warn", "För lite data"]],
+  ];
+  $("econ-tiles").innerHTML = tiles.map(([k, v, [st, txt]]) => `<div class="tile"><span class="k">${k}</span><span class="v">${v}</span>
+      <span class="state"><i style="background:${col[st]}"></i>${txt}</span></div>`).join("");
+  $("econ-sub").textContent = `Tempo på lugna pass omräknat till ${e.ref} bpm och platt mark · lägre är bättre`;
+  legend($("econ-legend"), [["Trend, 6 veckor", COLORS.cyan], ["Enskilda pass", COLORS.muted]]);
+  const vals = e.pts.map((p) => p.y).sort((a, b) => a - b);
+  const q = (f) => vals[Math.floor((vals.length - 1) * f)];
+  lineChart($("econ-chart"), {
+    series: [
+      { name: "Pass", color: COLORS.muted, points: e.pts, dots: true },
+      { name: "Trend", color: COLORS.cyan, points: e.trend, endLabel: (p) => fmtPace(p.y) },
+    ],
+    height: 240, yMin: vals.length ? q(0.02) - 8 : undefined, yMax: vals.length ? q(0.98) + 8 : undefined,
+    yFmt: (v) => fmtPace(v), tipFmt: (v) => `${fmtPace(v)} /km`,
+  });
+}
+
 async function main() {
   const data = await (await fetch("data/activities.json", { cache: "no-cache" })).json();
   const varvetCourse = await fetch("data/varvet_course.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -873,7 +948,7 @@ async function main() {
   window.__ctx = ctx; window.__rules = REC_RULES; window.__pred = predictionAt;   // för felsökning i konsolen
 
   $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
-  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderAlmgren, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
+  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderAlmgren, renderLoad, renderEconomy, renderVolume, renderRecovery, renderPBs, renderRuns];
   const render = () => { for (const fn of sections) { try { fn(ctx); } catch (err) { console.error(fn.name, err); } } };
   render();
   let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 200); });

@@ -6,7 +6,7 @@
   <title>Gustav · Löpning</title>
   <meta name="description" content="Löpning, form och vägen mot sub 80 på Göteborgsvarvet.">
   <meta name="theme-color" content="#060a10">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <header class="topbar wrap">
@@ -65,6 +65,14 @@
       <div class="chart" id="load-chart"></div>
     </section>
 
+    <section class="card">
+      <div class="head"><h2>Löpekonomi</h2><p class="sub" id="econ-sub"></p></div>
+      <div class="tiles tiles-3" id="econ-tiles"></div>
+      <div class="legend" id="econ-legend"></div>
+      <div class="chart" id="econ-chart"></div>
+      <p class="note">Snabbare tempo vid samma puls betyder bättre form, även utan tävling. Värme, trötthet och sjukdom höjer pulsen, så enskilda pass varierar.</p>
+    </section>
+
     <div class="grid-2">
       <section class="card">
         <div class="head"><h2>Veckovolym</h2><p class="sub">Denna vecka, måndag–söndag</p></div>
@@ -95,6 +103,6 @@
 
   <footer class="wrap footer">Garmin → intervals.icu · uppdateras varje timme · prognoser är uppskattningar · percentiler från <a href="https://www.runnersgear.se/springstatistik/" style="color:inherit">RunnersGear SpringStatistik</a> (svenska lopp 2015–2026)</footer>
   <div class="tooltip" id="tooltip" role="status" hidden></div>
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>
