@@ -164,3 +164,18 @@ h2 { font-size: .8rem; font-weight: 600; letter-spacing: .14em; text-transform: 
 .pb-pct.muted { opacity: .6; }
 .info .rec-icon { background: var(--accent); font-style: italic; font-family: Georgia, serif; }
 .bad .rec-icon { font-size: .8rem; }
+
+/* Mot Almgren */
+.alm-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px; align-items: center; }
+.alm-text { margin: 0 0 16px; font-size: .95rem; color: var(--text-2); }
+.alm-text strong { color: var(--text); font-weight: 600; }
+.alm-route { fill: none; stroke: rgba(127, 154, 171, .28); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.alm-done { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(57, 208, 255, .5)); }
+.alm-mark { fill: var(--card); stroke: var(--text-2); stroke-width: 1.5; }
+.alm-you { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.alm-alm { fill: var(--violet); stroke: var(--card); stroke-width: 2; }
+.alm-area { fill: rgba(127, 154, 171, .14); }
+.alm-area-done { fill: rgba(57, 208, 255, .28); }
+.alm-you-line { stroke: var(--accent); stroke-width: 2; }
+.alm-goal { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+@media (max-width: 760px) { .alm-grid { grid-template-columns: 1fr; } }

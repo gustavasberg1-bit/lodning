@@ -757,8 +757,90 @@ function renderRuns(ctx) {
 }
 
 // ---------------------------------------------------------------- start
+// ---- Mot Almgren på Varvet
+// Andreas Almgren: VM-guld i halvmaraton, Köpenhamn 20 sep 2026, 58:06 (europarekord). Uppdatera för hand vid nytt rekord.
+const ALMGREN = { hm: 3486, label: "58:06 från VM-guldet 2026" };
+const COURSE_MARKS = [["Älvsborgsbron", 5.55], ["Hisingsbron", 14.4]];
+
+// Tid längs banan: varje 50 m-bit får en kostnad efter lutningen (uppför kostar mer än nedför ger tillbaka)
+function courseTimeline(course) {
+  const p = course.pts, step = course.step_m;
+  const ele = p.map((_, i) => avg(p.slice(Math.max(0, i - 3), i + 4).map((q) => q[2])));   // jämna ut höjddata
+  const w = [0];
+  for (let i = 1; i < p.length; i++) {
+    const g = Math.max(-10, Math.min(10, ((ele[i] - ele[i - 1]) / step) * 100));
+    w.push(w[i - 1] + step * (g > 0 ? 1 + 0.033 * g : 1 + 0.018 * g));
+  }
+  return { ele, w, total: w[w.length - 1] };
+}
+// Var på banan (km) är man efter `secs` om hela loppet tar `finish` sekunder
+function kmAt(tl, course, secs, finish) {
+  const target = (Math.min(secs, finish) / finish) * tl.total;
+  const i = tl.w.findIndex((v) => v >= target);
+  if (i <= 0) return i === 0 ? 0 : course.length_m / 1000;
+  const f = (target - tl.w[i - 1]) / (tl.w[i] - tl.w[i - 1]);
+  return ((i - 1 + f) * course.step_m) / 1000 * (21.0975 / (course.length_m / 1000));
+}
+const idxAtKm = (course, km) => Math.min(course.pts.length - 1, Math.round(((km * (course.length_m / 1000)) / 21.0975) * 1000 / course.step_m));
+
+function renderAlmgren(ctx) {
+  const { course: cc, pred, varvetCourse: course, runs } = ctx;
+  const el = $("alm-map");
+  if (!course) { el.closest(".card").hidden = true; return; }
+  // Din tid på Varvet: prognosen (platt form + broarna), annars personbästa på halvmaraton
+  let mine = pred ? pred.hmEq + cc.cost : null, mineSrc = "din prognos för Varvet";
+  if (!mine) { const pb = Math.min(...runs.map((r) => r.eff["Half-Marathon"]).filter(Boolean)); mine = isFinite(pb) ? pb : null; mineSrc = "ditt personbästa"; }
+  if (!mine) { el.closest(".card").hidden = true; return; }
+  // Almgren på Varvet: hans VM-tid plus samma andel för broarna som banan kostar dig
+  const flat = pred ? pred.hmEq : mine - cc.cost;
+  const alm = Math.round(ALMGREN.hm * (1 + cc.cost / flat));
+  const tl = courseTimeline(course);
+  const youKm = kmAt(tl, course, alm, mine), goalKm = kmAt(tl, course, alm, RACE.goal);
+  const near = COURSE_MARKS.map(([n, k]) => [n, k, Math.abs(k - youKm)]).sort((a, b) => a[2] - b[2])[0];
+  const where = near[2] < 0.6 ? `vid ${near[0]}` : youKm > near[1] ? `efter ${near[0]}` : `före ${near[0]}`;
+
+  // Karta
+  const W = Math.max(260, el.clientWidth), H = Math.round(W * 0.62), pad = 18;
+  const lat0 = course.pts[0][0], k = Math.cos((lat0 * Math.PI) / 180);
+  const xs = course.pts.map((q) => q[1] * k), ys = course.pts.map((q) => -q[0]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const s = Math.min((W - 2 * pad) / (maxX - minX), (H - 2 * pad) / (maxY - minY));
+  const ox = (W - (maxX - minX) * s) / 2, oy = (H - (maxY - minY) * s) / 2;
+  const P = (i) => [ox + (xs[i] - minX) * s, oy + (ys[i] - minY) * s];
+  const path = (a, b) => course.pts.slice(a, b + 1).map((_, j) => { const [x, y] = P(a + j); return `${j ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`; }).join("");
+  const yi = idxAtKm(course, youKm), [yx, yy] = P(yi), [fx, fy] = P(course.pts.length - 1);
+  const marks = COURSE_MARKS.map(([n, km]) => { const [x, y] = P(idxAtKm(course, km)); return `<circle cx="${x}" cy="${y}" r="3" class="alm-mark"/>${Math.abs(km - youKm) < 0.8 ? "" : `<text x="${x + 7}" y="${y - 7}" class="axis">${n}</text>`}`; }).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Varvetbanan med din position när Almgren går i mål">
+    <path d="${path(0, course.pts.length - 1)}" class="alm-route"/>
+    <path d="${path(0, yi)}" class="alm-done"/>
+    ${marks}
+    <circle cx="${fx}" cy="${fy}" r="6" class="alm-alm"/><text x="${fx + 10}" y="${fy + 16}" class="lbl">Start/mål · Almgren ${fmtDur(alm)}</text>
+    <circle cx="${yx}" cy="${yy}" r="7" class="alm-you"/><text x="${yx + 11}" y="${yy + 4}" class="lbl">Du, km ${nf1.format(youKm)}${near[2] < 0.6 ? ` · ${near[0]}` : ""}</text>
+  </svg>`;
+
+  // Höjdprofil med din position och var sub 80 hade tagit dig
+  const pe = $("alm-profile"), PW = Math.max(260, pe.clientWidth), PH = 96, top = 10, bot = 22;
+  const n = tl.ele.length, eMax = Math.max(...tl.ele) * 1.1;
+  const X = (i) => (i / (n - 1)) * PW, Y = (e) => top + (1 - e / eMax) * (PH - top - bot);
+  const area = (a, b) => `M${X(a)},${PH - bot}` + tl.ele.slice(a, b + 1).map((e, j) => `L${X(a + j).toFixed(1)},${Y(e).toFixed(1)}`).join("") + `L${X(b)},${PH - bot}Z`;
+  const gi = idxAtKm(course, goalKm);
+  pe.innerHTML = `<svg viewBox="0 0 ${PW} ${PH}" aria-hidden="true">
+    <path d="${area(0, n - 1)}" class="alm-area"/><path d="${area(0, yi)}" class="alm-area-done"/>
+    <line x1="${X(gi)}" x2="${X(gi)}" y1="${top - 4}" y2="${PH - bot}" class="alm-goal"/>
+    <text x="${X(gi) + 4}" y="${top + 6}" class="axis">sub 80: km ${nf1.format(goalKm)}</text>
+    <line x1="${X(yi)}" x2="${X(yi)}" y1="${top - 4}" y2="${PH - bot}" class="alm-you-line"/>
+    ${[0, 5, 10, 15, 20].map((km) => `<text x="${Math.min(PW - 14, X(idxAtKm(course, km)))}" y="${PH - 6}" class="axis" text-anchor="${km ? "middle" : "start"}">${km}</text>`).join("")}
+  </svg>`;
+
+  $("alm-text").innerHTML = `När Almgren går i mål på <strong>${fmtDur(alm)}</strong> är du på <strong>km ${nf1.format(youKm)}</strong>, ${where}. ` +
+    `Du har <strong>${nf1.format(21.0975 - youKm)} km</strong> kvar och går i mål <strong>${fmtDur(mine - alm)}</strong> senare. ` +
+    `Springer du sub 80 är du på km ${nf1.format(goalKm)}.`;
+  $("alm-note").textContent = `Almgrens ${ALMGREN.label} plus samma andel för broarna som banan kostar dig. Din tid: ${mineSrc} (${fmtDur(mine)}). Fart längs banan justerad för backarna. Bana: Göteborgsvarvet 2026.`;
+}
+
 async function main() {
   const data = await (await fetch("data/activities.json", { cache: "no-cache" })).json();
+  const varvetCourse = await fetch("data/varvet_course.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const { runs, wellness } = prepare(data);
   const now = new Date();
   const weeksLeft = (RACE.date - now) / (7 * DAY);
@@ -784,14 +866,14 @@ async function main() {
   recovery.todayBad = !!(tw && ((tw.hrv && recovery.hrvB && tw.hrv < recovery.hrvB * 0.75) || (tw.restingHR && recovery.rhrB && tw.restingHR > recovery.rhrB + 5)));
   recovery.stressed = recovery.weekStressed || recovery.todayBad;
   const ctx = {
-    runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones, recovery,
+    runs, wellness, now, weeksLeft, phase: phaseFor(weeksLeft), pred, zones, recovery, varvetCourse,
     course: courseCost(runs), goalPace: Math.floor(RACE.goal / (RACE.dist / 1000)),
   };
   ctx.week = weekTarget(runs, now, ctx.phase);
   window.__ctx = ctx; window.__rules = REC_RULES; window.__pred = predictionAt;   // för felsökning i konsolen
 
   $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
-  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
+  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderAlmgren, renderLoad, renderVolume, renderRecovery, renderPBs, renderRuns];
   const render = () => { for (const fn of sections) { try { fn(ctx); } catch (err) { console.error(fn.name, err); } } };
   render();
   let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 200); });

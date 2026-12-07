@@ -6,7 +6,7 @@
   <title>Gustav · Löpning</title>
   <meta name="description" content="Löpning, form och vägen mot sub 80 på Göteborgsvarvet.">
   <meta name="theme-color" content="#060a10">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <header class="topbar wrap">
@@ -50,6 +50,15 @@
     </section>
 
     <section class="card">
+      <div class="head"><h2>Mot Almgren på Varvet</h2><p class="sub">Var på banan du är när Andreas Almgren går i mål</p></div>
+      <div class="alm-grid">
+        <div class="chart alm-map" id="alm-map"></div>
+        <div><p class="alm-text" id="alm-text"></p><p class="k">Höjdprofil · m</p><div class="chart" id="alm-profile"></div></div>
+      </div>
+      <p class="note" id="alm-note"></p>
+    </section>
+
+    <section class="card">
       <div class="head"><h2>Belastning</h2><p class="sub">Hur hårt du tränar i förhållande till vad kroppen är van vid</p></div>
       <div class="tiles" id="load-tiles"></div>
       <div class="legend" id="load-legend"></div>
@@ -86,6 +95,6 @@
 
   <footer class="wrap footer">Garmin → intervals.icu · uppdateras varje timme · prognoser är uppskattningar · percentiler från <a href="https://www.runnersgear.se/springstatistik/" style="color:inherit">RunnersGear SpringStatistik</a> (svenska lopp 2015–2026)</footer>
   <div class="tooltip" id="tooltip" role="status" hidden></div>
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
