@@ -913,9 +913,7 @@ function renderEconomy(ctx) {
   });
 }
 
-async function main() {
-  const data = await (await fetch("data/activities.json", { cache: "no-cache" })).json();
-  const varvetCourse = await fetch("data/varvet_course.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+function buildCtx(data, varvetCourse) {
   const { runs, wellness } = prepare(data);
   const now = new Date();
   const weeksLeft = (RACE.date - now) / (7 * DAY);
@@ -945,13 +943,48 @@ async function main() {
     course: courseCost(runs), goalPace: Math.floor(RACE.goal / (RACE.dist / 1000)),
   };
   ctx.week = weekTarget(runs, now, ctx.phase);
-  window.__ctx = ctx; window.__rules = REC_RULES; window.__pred = predictionAt;   // för felsökning i konsolen
+  return ctx;
+}
 
+const SECTIONS = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderAlmgren, renderLoad, renderEconomy, renderVolume, renderRecovery, renderPBs, renderRuns];
+const state = { ctx: null, course: null, updatedAt: null, busy: false };
+const fresh = (url) => fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
+
+function render() {
+  for (const fn of SECTIONS) { try { fn(state.ctx); } catch (err) { console.error(fn.name, err); } }
+}
+
+async function loadData() {
+  const data = await (await fresh("data/activities.json")).json();
+  state.updatedAt = data.updated_at;
+  state.ctx = buildCtx(data, state.course);
+  window.__ctx = state.ctx; window.__rules = REC_RULES; window.__pred = predictionAt;   // för felsökning i konsolen
   $("sync").textContent = `Synk ${new Date(data.updated_at).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
-  const sections = [renderHero, renderPlan, renderGauge, renderRecs, renderPrediction, renderAlmgren, renderLoad, renderEconomy, renderVolume, renderRecovery, renderPBs, renderRuns];
-  const render = () => { for (const fn of sections) { try { fn(ctx); } catch (err) { console.error(fn.name, err); } } };
   render();
+}
+
+// En app på hemskärmen laddas inte om när den öppnas, den väcks bara.
+// Kolla därför efter ny version av sidan och ny data varje gång den visas, och var tionde minut.
+const myVersion = (document.querySelector('script[src*="app.js"]')?.getAttribute("src").match(/v=(\w+)/) || [])[1];
+async function refresh() {
+  if (state.busy || document.visibilityState !== "visible") return;
+  state.busy = true;
+  try {
+    const html = await (await fresh("./")).text();
+    const live = (html.match(/app\.js\?v=(\w+)/) || [])[1];
+    if (myVersion && live && live !== myVersion) { location.reload(); return; }
+    await loadData();
+  } catch (err) { console.warn("Kunde inte uppdatera", err); } finally { state.busy = false; }
+}
+
+async function main() {
+  state.course = await fetch("data/varvet_course.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  await loadData();
   let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(render, 200); });
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
+  window.addEventListener("focus", refresh);
+  setInterval(refresh, 10 * 60 * 1000);
 }
 
 main().catch((err) => {
